@@ -8,6 +8,7 @@ import {
   Matrix4,
   Mesh,
   MeshStandardMaterial,
+  type Object3D,
 } from 'three/webgpu';
 import {
   COLUMN_POSITIONS,
@@ -21,7 +22,6 @@ import {
   FLOOR_IDS,
   LOBBY_ENTRANCE_GAP,
   LOBBY_FLOOR_ID,
-  NORTH_PARTITION_WALLS,
   PARTITION_THICKNESS,
   type Rect,
   SHELL,
@@ -30,6 +30,7 @@ import {
   WALL_HEIGHT,
   type WallSegment,
   floorBaseY,
+  northPartitionWallsFor,
 } from '../scene/floorplan010';
 import type { FloorId } from '../types/twin';
 
@@ -43,6 +44,9 @@ export interface FloorHandle {
   group: Group;
   baseY: number;
   fadeMaterials: FadeMaterial[];
+  partitionWalls: { mesh: Mesh; fade: FadeMaterial } | null;
+  slab: Mesh;
+  floorPickTargets: Object3D[];
 }
 
 export interface BuildingModel {
@@ -62,6 +66,7 @@ const PALETTE = {
 const GLASS_OPACITY = 0.16;
 const SOLID_RENDER_ORDER = 0;
 const GLASS_RENDER_ORDER = 1;
+const XRAY_WALL_OPACITY = 0.25;
 
 const boxFromRect = (rect: Rect, minY: number, maxY: number) => {
   const geometry = new BoxGeometry(rect.maxX - rect.minX, maxY - minY, rect.maxZ - rect.minZ);
@@ -166,11 +171,15 @@ function buildFloor(floorId: FloorId): FloorHandle {
 
   const slab = createMesh('Slab', boxFromRect(SHELL, 0, SLAB_THICKNESS), createMaterial(PALETTE.slab));
 
-  const walls = createMesh(
-    'Walls',
-    mergeAndRelease(wallsGeometry(NORTH_PARTITION_WALLS, PARTITION_THICKNESS)),
-    partitionMaterial,
-  );
+  const northWalls = northPartitionWallsFor(floorId);
+  const walls =
+    northWalls.length > 0
+      ? createMesh(
+          'Walls',
+          mergeAndRelease(wallsGeometry(northWalls, PARTITION_THICKNESS)),
+          createMaterial(PALETTE.partition),
+        )
+      : null;
 
   const glass = createPartGroup('Glass', [
     createMesh(
@@ -241,9 +250,19 @@ function buildFloor(floorId: FloorId): FloorHandle {
   group.name = `BLDG_${floorId}_Shell`;
   group.userData.floorId = floorId;
   group.position.y = baseY;
-  group.add(slab, walls, glass, columns, coreWest, coreMain);
+  group.add(slab, glass, columns, coreWest, coreMain);
+  if (walls) group.add(walls);
 
-  return { id: floorId, group, baseY, fadeMaterials };
+  const wallsFade = fadeMaterials.find((entry) => entry.material === walls?.material);
+  return {
+    id: floorId,
+    group,
+    baseY,
+    fadeMaterials,
+    partitionWalls: walls && wallsFade ? { mesh: walls, fade: wallsFade } : null,
+    slab,
+    floorPickTargets: [slab, columns, ...coreWest.children, ...coreMain.children],
+  };
 }
 
 export function buildProceduralArchitecture(): BuildingModel {
@@ -256,4 +275,15 @@ export function buildProceduralArchitecture(): BuildingModel {
     root.add(floor.group);
   }
   return { root, floors };
+}
+
+export function applyPartitionXRay(model: BuildingModel, enabled: boolean): void {
+  for (const floor of model.floors.values()) {
+    if (!floor.partitionWalls) continue;
+    const { mesh, fade } = floor.partitionWalls;
+    fade.baseOpacity = enabled ? XRAY_WALL_OPACITY : 1;
+    fade.material.depthWrite = !enabled;
+    fade.material.needsUpdate = true;
+    mesh.renderOrder = enabled ? GLASS_RENDER_ORDER : SOLID_RENDER_ORDER;
+  }
 }

@@ -80,6 +80,8 @@ export const COLUMN_POSITIONS: readonly PlanPoint[] = [
 
 export const CORE_WEST = {
   bounds: rectFromPx(537, 1040, 507, 1057),
+  shaftWallX: xFromPx(860),
+  officeDividerZ: [zFromPx(723), zFromPx(885)] as const,
   partitionWalls: [
     wallFromPx(537, 507, 860, 507),
     wallFromPx(537, 1057, 860, 1057),
@@ -114,12 +116,19 @@ export const CORE_MAIN = {
   stair: rectFromPx(1300, 1630, 722, 840),
 };
 
-export const NORTH_PARTITION_WALLS: readonly WallSegment[] = [
+const NORTH_PARTITION_WALLS: readonly WallSegment[] = [
   wallFromPx(1150, 165, 1150, 432),
   wallFromPx(1150, 432, 1912, 432),
   wallFromPx(1478, 165, 1478, 432),
   wallFromPx(1672, 165, 1672, 432),
 ];
+
+const FLOORS_WITH_NORTH_PARTITIONS: readonly FloorId[] = ['3F', '4F'];
+
+export const northPartitionWallsFor = (floorId: FloorId): readonly WallSegment[] =>
+  FLOORS_WITH_NORTH_PARTITIONS.includes(floorId) ? NORTH_PARTITION_WALLS : [];
+
+export const NORTH_CONFERENCE_ROOM: Rect = rectFromPx(1150, 1478, 165, 432);
 
 export const LOBBY_ENTRANCE_GAP = { minX: -3, maxX: 3 };
 export const LOBBY_FLOOR_ID: FloorId = '1F';

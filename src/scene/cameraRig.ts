@@ -83,3 +83,8 @@ export function createCameraRig(camera: PerspectiveCamera, domElement: HTMLEleme
     },
   };
 }
+
+export const equipmentCloseupView = (x: number, baseY: number, z: number): CameraView => ({
+  position: [x + 8, baseY + 19, z + 19],
+  target: [x, baseY + 1, z],
+});

@@ -9,19 +9,25 @@ import {
   Raycaster,
   Scene,
   Vector2,
+  Vector3,
 } from 'three/webgpu';
-import type { FloorHandle } from '../layers/architectureLayer';
+import { type FloorHandle, applyPartitionXRay } from '../layers/architectureLayer';
 import { createSafetyMonitoringGroup } from '../layers/safetyLayer';
-import { createTelemetryInteractionGroup } from '../layers/telemetryLayer';
-import type { AlertLevel, FloorId } from '../types/twin';
+import { createTelemetryLayer } from '../layers/telemetryLayer';
+import type { AlertLevel, EquipmentSnapshot, FloorId } from '../types/twin';
 import { type BuildingModelSource, loadBuildingModel } from './buildingModel';
-import { OVERVIEW_VIEW, createCameraRig, floorCloseupView } from './cameraRig';
+import { OVERVIEW_VIEW, createCameraRig, equipmentCloseupView, floorCloseupView } from './cameraRig';
+import { createEmitter } from './emitter';
 import { FLOOR_IDS } from './floorplan010';
 import { type RendererBackendKind, createRenderer } from './renderer';
 
 export type { RendererBackendKind } from './renderer';
 
-export type ActiveFloorListener = (floorId: FloorId | null) => void;
+export interface EquipmentHover {
+  equipmentId: string;
+  x: number;
+  y: number;
+}
 
 export interface TwinEngine {
   readonly backend: RendererBackendKind;
@@ -29,7 +35,14 @@ export interface TwinEngine {
   toggleFloor(floorId: FloorId): void;
   showOverview(): void;
   setZoneStatus(zoneId: string, level: AlertLevel): void;
-  onActiveFloorChange(listener: ActiveFloorListener): () => void;
+  setPartitionXRay(enabled: boolean): void;
+  setEquipmentSnapshots(snapshots: readonly EquipmentSnapshot[]): void;
+  focusEquipment(equipmentId: string): void;
+  clearEquipmentSelection(): void;
+  onActiveFloorChange(listener: (floorId: FloorId | null) => void): () => void;
+  onPartitionXRayChange(listener: (enabled: boolean) => void): () => void;
+  onEquipmentHover(listener: (hover: EquipmentHover | null) => void): () => void;
+  onEquipmentPicked(listener: (equipmentId: string) => void): () => void;
   dispose(): void;
 }
 
@@ -52,7 +65,8 @@ const GRID_Y = -0.02;
 const CUTAWAY_LIFT = 2.5;
 const CUTAWAY_DAMPING = 6;
 const HIDDEN_VISIBILITY_THRESHOLD = 0.01;
-const CLICK_MOVE_TOLERANCE_PX = 6;
+const CLICK_MOVE_TOLERANCE_PX = 5;
+const HOVER_REPORT_TOLERANCE_PX = 1;
 const MAX_FRAME_DELTA_SEC = 0.1;
 
 const degToRad = (degrees: number) => (degrees * Math.PI) / 180;
@@ -75,8 +89,8 @@ export async function createTwinEngine(
   scene.background = new Color(BACKGROUND_COLOR);
 
   const safetyGroup = createSafetyMonitoringGroup();
-  const telemetryGroup = createTelemetryInteractionGroup();
-  scene.add(building.root, safetyGroup, telemetryGroup);
+  const telemetry = createTelemetryLayer();
+  scene.add(building.root, safetyGroup, telemetry.group);
 
   const grid = new GridHelper(GRID_SIZE, GRID_DIVISIONS, 0x1e3a52, 0x122030);
   grid.position.y = GRID_Y;
@@ -94,14 +108,18 @@ export async function createTwinEngine(
     return { floor, visibility: 1, targetVisibility: 1, lift: 0, targetLift: 0 };
   });
 
+  const activeFloorChanged = createEmitter<FloorId | null>();
+  const partitionXRayChanged = createEmitter<boolean>();
+  const equipmentHovered = createEmitter<EquipmentHover | null>();
+  const equipmentPicked = createEmitter<string>();
   const zoneLevels = new Map<string, AlertLevel>();
-  const activeFloorListeners = new Set<ActiveFloorListener>();
   let activeFloor: FloorId | null = null;
+  let partitionXRayEnabled = false;
 
   const setActiveFloor = (floorId: FloorId | null) => {
     if (activeFloor === floorId) return;
     activeFloor = floorId;
-    activeFloorListeners.forEach((listener) => listener(floorId));
+    activeFloorChanged.emit(floorId);
   };
 
   const applyCutawayTargets = (focused: FloorId | null) => {
@@ -132,22 +150,63 @@ export async function createTwinEngine(
     else focusFloor(floorId);
   };
 
+  const setPartitionXRay = (enabled: boolean) => {
+    if (partitionXRayEnabled === enabled) return;
+    partitionXRayEnabled = enabled;
+    applyPartitionXRay(building, enabled);
+    partitionXRayChanged.emit(enabled);
+  };
+
+  const focusEquipment = (equipmentId: string) => {
+    const floorId = telemetry.floorOf(equipmentId);
+    const placement = telemetry.placementOf(equipmentId);
+    const state = floorId ? cutawayStates[FLOOR_IDS.indexOf(floorId)] : undefined;
+    if (!floorId || !placement || !state) return;
+    applyCutawayTargets(floorId);
+    cameraRig.flyTo(equipmentCloseupView(placement.x, state.floor.baseY, placement.z));
+    setActiveFloor(floorId);
+    telemetry.setSelected(equipmentId);
+    if (placement.insidePartition) setPartitionXRay(true);
+  };
+
   const updateCutaway = (deltaSec: number) => {
     const blend = 1 - Math.exp(-deltaSec * CUTAWAY_DAMPING);
     for (const state of cutawayStates) {
       state.visibility += (state.targetVisibility - state.visibility) * blend;
       state.lift += (state.targetLift - state.lift) * blend;
-      state.floor.group.position.y = state.floor.baseY + state.lift;
+      const floorY = state.floor.baseY + state.lift;
+      state.floor.group.position.y = floorY;
       state.floor.group.visible = state.visibility > HIDDEN_VISIBILITY_THRESHOLD;
       for (const { material, baseOpacity } of state.floor.fadeMaterials) {
         material.opacity = baseOpacity * state.visibility;
       }
+      telemetry.setFloorPresentation(state.floor.id, floorY, state.visibility);
     }
   };
 
   const raycaster = new Raycaster();
   const pointerNdc = new Vector2();
-  let pointerDownAt: { x: number; y: number } | null = null;
+  const anchorScratch = new Vector3();
+
+  const shownFloorStates = () => cutawayStates.filter((state) => state.targetVisibility === 1);
+
+  const aimRaycaster = (clientX: number, clientY: number) => {
+    const bounds = canvas.getBoundingClientRect();
+    pointerNdc.set(
+      ((clientX - bounds.left) / bounds.width) * 2 - 1,
+      -((clientY - bounds.top) / bounds.height) * 2 + 1,
+    );
+    raycaster.setFromCamera(pointerNdc, camera);
+  };
+
+  const pickEquipment = (clientX: number, clientY: number): string | null => {
+    aimRaycaster(clientX, clientY);
+    const shownStates = shownFloorStates();
+    const equipmentTargets = telemetry.pickTargetsOnFloors(shownStates.map((state) => state.floor.id));
+    const slabOccluders = shownStates.map((state) => state.floor.slab);
+    const [hit] = raycaster.intersectObjects([...equipmentTargets, ...slabOccluders], false);
+    return (hit?.object.userData.equipmentId as string | undefined) ?? null;
+  };
 
   const findFloorId = (object: Object3D | null): FloorId | null => {
     for (let current = object; current; current = current.parent) {
@@ -158,21 +217,69 @@ export async function createTwinEngine(
   };
 
   const pickFloor = (clientX: number, clientY: number): FloorId | null => {
-    const bounds = canvas.getBoundingClientRect();
-    pointerNdc.set(
-      ((clientX - bounds.left) / bounds.width) * 2 - 1,
-      -((clientY - bounds.top) / bounds.height) * 2 + 1,
-    );
-    raycaster.setFromCamera(pointerNdc, camera);
-    const pickableFloors = cutawayStates
-      .filter((state) => state.targetVisibility === 1)
-      .map((state) => state.floor.group);
-    const [hit] = raycaster.intersectObjects(pickableFloors, true);
+    aimRaycaster(clientX, clientY);
+    const floorTargets = shownFloorStates().flatMap((state) => state.floor.floorPickTargets);
+    const [hit] = raycaster.intersectObjects(floorTargets, false);
     return hit ? findFloorId(hit.object) : null;
   };
 
+  let hoveredEquipmentId: string | null = null;
+  let lastReportedHover: EquipmentHover | null = null;
+  let pendingHoverPointer: { x: number; y: number } | null = null;
+
+  const setHoveredEquipment = (equipmentId: string | null) => {
+    if (hoveredEquipmentId === equipmentId) return;
+    hoveredEquipmentId = equipmentId;
+    telemetry.setHovered(equipmentId);
+    canvas.style.cursor = equipmentId ? 'pointer' : '';
+    if (!equipmentId) {
+      lastReportedHover = null;
+      equipmentHovered.emit(null);
+    }
+  };
+
+  const reportHoverPosition = () => {
+    if (!hoveredEquipmentId) return;
+    const anchor = telemetry.anchorOf(hoveredEquipmentId, anchorScratch);
+    if (!anchor) return;
+    anchor.project(camera);
+    const x = ((anchor.x + 1) / 2) * canvas.clientWidth;
+    const y = ((1 - anchor.y) / 2) * canvas.clientHeight;
+    const hasMoved =
+      !lastReportedHover ||
+      lastReportedHover.equipmentId !== hoveredEquipmentId ||
+      Math.abs(lastReportedHover.x - x) > HOVER_REPORT_TOLERANCE_PX ||
+      Math.abs(lastReportedHover.y - y) > HOVER_REPORT_TOLERANCE_PX;
+    if (!hasMoved) return;
+    lastReportedHover = { equipmentId: hoveredEquipmentId, x, y };
+    equipmentHovered.emit(lastReportedHover);
+  };
+
+  const updateHover = () => {
+    if (pendingHoverPointer) {
+      setHoveredEquipment(pickEquipment(pendingHoverPointer.x, pendingHoverPointer.y));
+      pendingHoverPointer = null;
+    }
+    reportHoverPosition();
+  };
+
+  let pointerDownAt: { x: number; y: number } | null = null;
+
   const handlePointerDown = (event: PointerEvent) => {
     pointerDownAt = { x: event.clientX, y: event.clientY };
+  };
+
+  const handlePointerMove = (event: PointerEvent) => {
+    if (event.buttons !== 0) {
+      setHoveredEquipment(null);
+      return;
+    }
+    pendingHoverPointer = { x: event.clientX, y: event.clientY };
+  };
+
+  const handlePointerLeave = () => {
+    pendingHoverPointer = null;
+    setHoveredEquipment(null);
   };
 
   const handlePointerUp = (event: PointerEvent) => {
@@ -180,11 +287,18 @@ export async function createTwinEngine(
     const moved = Math.hypot(event.clientX - pointerDownAt.x, event.clientY - pointerDownAt.y);
     pointerDownAt = null;
     if (moved > CLICK_MOVE_TOLERANCE_PX) return;
+    const equipmentId = pickEquipment(event.clientX, event.clientY);
+    if (equipmentId) {
+      equipmentPicked.emit(equipmentId);
+      return;
+    }
     const floorId = pickFloor(event.clientX, event.clientY);
     if (floorId) toggleFloor(floorId);
   };
 
   canvas.addEventListener('pointerdown', handlePointerDown);
+  canvas.addEventListener('pointermove', handlePointerMove);
+  canvas.addEventListener('pointerleave', handlePointerLeave);
   canvas.addEventListener('pointerup', handlePointerUp);
 
   const resize = () => {
@@ -207,6 +321,9 @@ export async function createTwinEngine(
     previousFrameMs = nowMs;
     updateCutaway(deltaSec);
     cameraRig.update(nowMs);
+    camera.updateMatrixWorld();
+    telemetry.update(nowMs / 1000);
+    updateHover();
     renderer.render(scene, camera);
   });
 
@@ -230,16 +347,30 @@ export async function createTwinEngine(
     setZoneStatus(zoneId, level) {
       zoneLevels.set(zoneId, level);
     },
-    onActiveFloorChange(listener) {
-      activeFloorListeners.add(listener);
-      return () => activeFloorListeners.delete(listener);
+    setPartitionXRay,
+    setEquipmentSnapshots(snapshots) {
+      telemetry.syncSnapshots(snapshots);
     },
+    focusEquipment,
+    clearEquipmentSelection() {
+      telemetry.setSelected(null);
+    },
+    onActiveFloorChange: activeFloorChanged.on,
+    onPartitionXRayChange: partitionXRayChanged.on,
+    onEquipmentHover: equipmentHovered.on,
+    onEquipmentPicked: equipmentPicked.on,
     dispose() {
       void renderer.setAnimationLoop(null);
       resizeObserver.disconnect();
       canvas.removeEventListener('pointerdown', handlePointerDown);
+      canvas.removeEventListener('pointermove', handlePointerMove);
+      canvas.removeEventListener('pointerleave', handlePointerLeave);
       canvas.removeEventListener('pointerup', handlePointerUp);
-      activeFloorListeners.clear();
+      canvas.style.cursor = '';
+      activeFloorChanged.clear();
+      partitionXRayChanged.clear();
+      equipmentHovered.clear();
+      equipmentPicked.clear();
       zoneLevels.clear();
       cameraRig.dispose();
       disposeSceneResources();
