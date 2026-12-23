@@ -4,4 +4,5 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   plugins: [vue(), tailwindcss()],
+  server: { host: true, port: 5183, strictPort: true },
 });
