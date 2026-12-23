@@ -55,6 +55,11 @@
      - `1F–2F`：北側區命名為 `ZONE_1F_NorthBay`、`ZONE_2F_NorthBay`（對應開放設備作業區）；其餘保留 `CenterAisle`、`CoreMain`、`RingCorridor`、`ExecWest`、`1F_Lobby`。
      - `3F–4F`：保留 `ConfNorth`、`BreakoutNE`、`CenterAisle`、`CoreMain`、`RingCorridor`、`ExecWest`。
 3. `TelemetryInteractionGroup`：**Phase 1 啟用 `EQP_*`（共 12 台代表性機具，見 `docs/equipment-telemetry-spec.md`）**；`RACK_*` 維持 Phase 2 預留空掛點。
+   - **Phase 1 實作定案：**
+     - 12 台 `EQP_*` 採獨立網格、每台狀態燈柱與底座各自擁有材質實例，狀態色直接改材質；Phase 2 規模擴大或啟用 `RACK_*` 時再改用 `InstancedMesh`。
+     - `EQP_2F_Panel01` 擺放於雙核心中軸通道南端（北端會被核心筒牆遮住）。
+     - 手動故障注入允許跨狀態直跳；狀態機的合法轉移限制只套用在異常演練劇本。
+     - 感測站（`sensor`）的預警告警碼為 `CO2_HIGH_01`，注入按鈕文案為「模擬濃度偏高」。
 
 ### Naming Contract (Never merge meshes with Ctrl+J)
 - `BLDG_<Floor>_<Part>`：建築結構（`Floor` 為 `1F`–`4F`）

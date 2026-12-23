@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { EquipmentMetric, EquipmentSnapshot, EquipmentStatus } from '../types/twin';
+import type { EquipmentCategory, EquipmentMetric, EquipmentSnapshot, EquipmentStatus } from '../types/twin';
 import EquipmentStatusBadge from './EquipmentStatusBadge.vue';
 
 defineProps<{ snapshot: EquipmentSnapshot | null }>();
@@ -16,6 +16,11 @@ const INJECTION_OPTIONS: readonly { status: EquipmentStatus; label: string; butt
   { status: 'maintenance', label: '標記檢修', buttonClass: 'border-violet-400/60 text-violet-300 hover:bg-violet-400/10' },
   { status: 'running', label: '恢復正常', buttonClass: 'border-emerald-400/60 text-emerald-300 hover:bg-emerald-400/10' },
 ];
+
+const SENSOR_WARNING_LABEL = '模擬濃度偏高';
+
+const injectionLabel = (option: { status: EquipmentStatus; label: string }, category: EquipmentCategory) =>
+  option.status === 'warning' && category === 'sensor' ? SENSOR_WARNING_LABEL : option.label;
 
 const SPARKLINE_WIDTH = 120;
 const SPARKLINE_HEIGHT = 28;
@@ -156,7 +161,7 @@ const formatTime = (iso: string) => new Date(iso).toLocaleTimeString('zh-TW', { 
             :class="option.buttonClass"
             @click="emit('inject', option.status)"
           >
-            {{ option.label }}
+            {{ injectionLabel(option, snapshot.category) }}
           </button>
         </div>
       </section>

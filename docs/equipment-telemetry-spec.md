@@ -85,7 +85,7 @@ export interface EquipmentAdapter {
 | `EQP_1F_Sensor01` | 1F | `sensor` | 大廳環境感測站 | 1F 主出入口大廳內側 | `ZONE_1F_Lobby` | `CAM_1F_02` |
 | `EQP_2F_Conveyor01` | 2F | `conveyor` | 精密輸送線 L1 | 北翼開放作業區 | `ZONE_2F_NorthBay` | `CAM_2F_01` |
 | `EQP_2F_Hvac01` | 2F | `hvac` | 冰水空調機組 CH-01 | 東翼開放區 | `ZONE_2F_RingCorridor` | `CAM_2F_03` |
-| `EQP_2F_Panel01` | 2F | `panel` | 動力配電盤 B2 | 雙核心中軸通道旁 | `ZONE_2F_CenterAisle` | `CAM_2F_02` |
+| `EQP_2F_Panel01` | 2F | `panel` | 動力配電盤 B2 | 雙核心中軸通道南端（北端會被核心筒牆遮住） | `ZONE_2F_CenterAisle` | `CAM_2F_02` |
 | `EQP_2F_Sensor01` | 2F | `sensor` | 溫濕度感測站 | 南翼開放作業區 | `ZONE_2F_RingCorridor` | `CAM_2F_04` |
 | `EQP_3F_Ups01` | 3F | `ups` | 機房備援 UPS-02 | 左核心島井道西側 | `ZONE_3F_ExecWest` | `CAM_3F_04` |
 | `EQP_3F_Panel01` | 3F | `panel` | 樓層分電盤 C1 | 右主核心東側井道旁 | `ZONE_3F_CoreMain` | `CAM_3F_03` |
@@ -100,7 +100,7 @@ export interface EquipmentAdapter {
    - 單一 `setInterval`（間隔 `1500 ms`）更新所有機具指標；`running` 狀態做平滑小幅漂移（如溫度 `±0.4°C`、負載 `±2%`），並維護長度上限 `20` 的 `history` 陣列。
    - 切換為 `peak` 模式時，拉高負載與溫度基準值（部分機具逼近預警閾值）。
 2. **有限狀態機（FSM）＋ 可控異常演練劇本（`fault_drill`）**
-   - 狀態合法轉移建議限制為：`running → warning → fault → maintenance → running`（`idle` / `offline` 可手動切換或從 `running` 停機進入）。
+   - 狀態合法轉移建議限制為：`running → warning → fault → maintenance → running`（`idle` / `offline` 可手動切換或從 `running` 停機進入）。此限制只套用在劇本驅動的轉移；手動故障注入允許跨狀態直跳（例如 `running → fault`）。
    - 切換 `fault_drill` 時依時間軸依序觸發（`resetSimulation()` 或切換回 `normal` 須清除所有劇本計時器）：
      - `t = 0s`：全部恢復基準運轉態，焦點提示在 `2F`。
      - `t = 5s`：`EQP_2F_Panel01`（或 `EQP_2F_Conveyor01`）核心溫度越過 `warnThreshold`，轉為 `warning` 並產生預警摘要。
@@ -110,6 +110,7 @@ export interface EquipmentAdapter {
    - UI 提供受控的模擬操作按鈕（歸類在 `Simulated Stream` 工具列與 `EquipmentDrawer` 內）：
      - 對當前選取機具執行：`模擬過熱（warning）`、`強制故障（fault）`、`標記檢修（maintenance）`、`恢復正常（running）`。
      - 立即更新 3D 狀態燈柱／底座色與 `healthScore`，並寫入 `activeAlarm` 與時間戳。
+     - 感測站（`sensor`）的告警指標是 CO₂ 濃度，預警告警碼為 `CO2_HIGH_01`、故障為 `CO2_CRIT_02`，對應按鈕文案為「模擬濃度偏高」；其餘類型為 `TEMP_HIGH_01`／`OVERTEMP_02` 與「模擬過熱」。
 
 ## 5. 3D Model Templates & Interaction UX
 
@@ -117,6 +118,7 @@ export interface EquipmentAdapter {
   - 建立 4～5 種幾何體組合模板（立式機櫃 `ups`、壁掛/立式配電箱 `panel`、空調機組 `hvac`、矮長輸送段 `conveyor`、細立桿感測站 `sensor`）。
   - 每台機具頂部配置高對比狀態燈柱，底部配置薄片發光底座圈（Hover／Selected 時加強外框或亮度）。
   - 建議以 `userData.equipmentId` 標記互動網格；若同類部件改採 `InstancedMesh`，務必同步建立 `equipmentIdToIndex` 與 `indexToEquipmentId`。
+  - **Phase 1 現況：** 12 台 `EQP_*` 採獨立網格，每台的狀態燈柱與底座各自擁有材質實例，狀態色直接改材質；Phase 2 設備規模擴大或啟用 `RACK_*` 時再改用 `InstancedMesh`。
 - **X-Ray 隔間透視切換：**
   - 引擎對外暴露 `setPartitionXRay(enabled: boolean)`。
   - `enabled = true`：`BLDG_3F_Walls`、`BLDG_4F_Walls`（及 `1F–2F` 若尚有殘留內隔間）設為 `transparent: true, opacity: 0.25, depthWrite: false`；`CoreWest` / `CoreMain` 維持不透明或極輕微淡化（預設建議維持不透明以保留空間方向感，可視實測調整）。
