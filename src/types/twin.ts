@@ -41,8 +41,66 @@ export interface LlmDiagnosis {
   headline: string;
   rootCause: string;
   recommendation: string;
+  level: AlertLevel;
   focusFloorId?: FloorId;
   focusZoneId?: string;
+  focusCameraId?: string;
+  focusEquipmentId?: string;
+}
+
+export interface LlmAnswer {
+  id: string;
+  question: string;
+  answer: string;
+  focusZoneId?: string;
+  focusCameraId?: string;
+  focusEquipmentId?: string;
+}
+
+export interface CopilotPlace {
+  id: string;
+  label: string;
+  aliases: readonly string[];
+  floorId: FloorId;
+}
+
+export interface CopilotContext {
+  recentEvents: readonly AgentEvent[];
+  activeEventIds: readonly string[];
+  equipment: readonly EquipmentSnapshot[];
+  zones: readonly CopilotPlace[];
+}
+
+export interface LlmCopilot {
+  diagnose(context: CopilotContext): Promise<LlmDiagnosis[]>;
+  ask(question: string, context: CopilotContext): Promise<LlmAnswer>;
+}
+
+export type TrackedActorKind = 'person' | 'object' | 'pile';
+
+export interface TrackedActor {
+  id: string;
+  label: string;
+  kind: TrackedActorKind;
+  floorId: FloorId;
+  x: number;
+  z: number;
+  level: AlertLevel;
+}
+
+export interface CctvReviewState {
+  actors: readonly TrackedActor[];
+  zoneLevels: ReadonlyMap<string, AlertLevel>;
+  cameraLevels: ReadonlyMap<string, AlertLevel>;
+}
+
+export interface TrackingBox {
+  label: string;
+  level: AlertLevel;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export type EquipmentStatus = 'running' | 'idle' | 'warning' | 'fault' | 'maintenance' | 'offline';

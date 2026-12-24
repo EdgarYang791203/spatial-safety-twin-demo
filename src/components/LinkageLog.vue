@@ -9,7 +9,7 @@ export interface LinkageLogEntry {
   eventId?: string;
 }
 
-defineProps<{ entries: readonly LinkageLogEntry[] }>();
+defineProps<{ entries: readonly LinkageLogEntry[]; openedEventId: string | null }>();
 
 const emit = defineEmits<{ replay: [eventId: string] }>();
 
@@ -23,7 +23,7 @@ const LEVEL_TEXT_CLASS: Record<AlertLevel, string> = {
 <template>
   <aside
     v-if="entries.length > 0"
-    class="pointer-events-auto hidden w-96 rounded-lg border border-slate-700/70 bg-slate-900/80 p-3 text-xs backdrop-blur lg:block"
+    class="pointer-events-auto w-[min(24rem,calc(100vw-2rem))] rounded-lg border border-slate-700/70 bg-slate-900/80 p-3 text-xs backdrop-blur"
     aria-label="連動事件紀錄"
   >
     <h2 class="pb-1 font-semibold tracking-wide text-slate-400">事件紀錄（模擬）</h2>
@@ -34,7 +34,10 @@ const LEVEL_TEXT_CLASS: Record<AlertLevel, string> = {
         <button
           v-if="entry.eventId"
           type="button"
-          class="shrink-0 self-start rounded border border-sky-400/60 px-1.5 text-sky-300 transition-colors hover:bg-sky-400/10"
+          class="shrink-0 self-start rounded border border-sky-400/60 px-1.5 transition-colors"
+          :class="
+            entry.eventId === openedEventId ? 'bg-sky-400 text-slate-950' : 'text-sky-300 hover:bg-sky-400/10'
+          "
           @click="emit('replay', entry.eventId)"
         >
           定位回放

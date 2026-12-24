@@ -11,11 +11,7 @@ const emit = defineEmits<{ select: [equipmentId: string] }>();
 </script>
 
 <template>
-  <aside
-    class="absolute right-4 top-24 hidden max-h-[calc(100%-13rem)] w-60 overflow-y-auto rounded-lg border border-slate-700/70 bg-slate-900/80 p-2 backdrop-blur lg:block"
-    aria-label="機具清單"
-  >
-    <h2 class="px-2 pb-1 text-xs font-semibold tracking-wide text-slate-400">機具即時狀態</h2>
+  <section class="min-h-0 overflow-y-auto p-2" aria-label="機具清單">
     <ul>
       <li v-for="snapshot in snapshots" :key="snapshot.equipmentId">
         <button
@@ -37,5 +33,5 @@ const emit = defineEmits<{ select: [equipmentId: string] }>();
         </button>
       </li>
     </ul>
-  </aside>
+  </section>
 </template>

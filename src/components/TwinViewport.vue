@@ -6,7 +6,13 @@ import {
   type TwinEngine,
   createTwinEngine,
 } from '../scene/twinEngine';
-import type { AlertLevel, EquipmentSnapshot, FloorId } from '../types/twin';
+import type {
+  AlertLevel,
+  CctvReviewState,
+  EquipmentSnapshot,
+  FloorId,
+  TrackedActor,
+} from '../types/twin';
 
 const emit = defineEmits<{
   activeFloorChange: [floorId: FloorId | null];
@@ -61,6 +67,11 @@ defineExpose({
   selectCamera: (cameraId: string | null) => engine.value?.selectCamera(cameraId),
   focusCamera: (cameraId: string) => engine.value?.focusCamera(cameraId),
   focusZone: (zoneId: string) => engine.value?.focusZone(zoneId),
+  setTrackedActors: (actors: readonly TrackedActor[]) => engine.value?.setTrackedActors(actors),
+  setCctvView: (cameraId: string | null, frame: HTMLElement | null) =>
+    engine.value?.setCctvView(cameraId, frame),
+  setCctvReview: (review: CctvReviewState | null) => engine.value?.setCctvReview(review),
+  cctvTrackingBoxes: () => engine.value?.cctvTrackingBoxes() ?? [],
 });
 </script>
 

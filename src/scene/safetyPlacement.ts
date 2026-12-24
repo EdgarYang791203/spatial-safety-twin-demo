@@ -16,6 +16,7 @@ export interface ZoneDefinition {
   zoneId: string;
   floorId: FloorId;
   label: string;
+  aliases: readonly string[];
   outline: Rect;
   hole?: Rect;
   insidePartition: boolean;
@@ -33,6 +34,8 @@ export interface CameraDefinition {
   horizontalFovDeg: number;
 }
 
+export const CAMERA_MOUNT_HEIGHT = 3;
+
 const RING_CORRIDOR_WIDTH = 1.6;
 const WALL_CLEARANCE = 0.2;
 const ZONE_GAP = 0.3;
@@ -40,7 +43,8 @@ const NORTH_BAY_SIDE_MARGIN = 1.2;
 const NORTH_BAY_NORTH_MARGIN = 0.8;
 const LOBBY_SIDE_EXTENSION = 2;
 const LOBBY_SOUTH_MARGIN = 0.5;
-const CAMERA_CORNER_INSET = 1;
+const CAMERA_CORNER_INSET_X = 2.6;
+const CAMERA_CORNER_INSET_Z = 2.4;
 const AISLE_CAMERA_SETBACK = 1;
 
 const expand = (rect: Rect, margin: number): Rect => ({
@@ -92,36 +96,38 @@ const zonesForFloor = (floorId: FloorId): ZoneDefinition[] => {
   const zone = (
     id: string,
     label: string,
+    aliases: readonly string[],
     outline: Rect,
     options: { hole?: Rect; insidePartition?: boolean } = {},
   ): ZoneDefinition => ({
     zoneId: `ZONE_${floorId}_${id}`,
     floorId,
     label: `${floorId} ${label}`,
+    aliases,
     outline,
     hole: options.hole,
     insidePartition: options.insidePartition ?? false,
   });
 
   const zones = [
-    zone('CenterAisle', '雙核心中軸通道', CENTER_AISLE),
-    zone('CoreMain', '主核心樓梯前廳', expand(CORE_MAIN_STAIR_LOBBY, -WALL_CLEARANCE)),
-    zone('RingCorridor', '環狀主走道', RING_OUTER, { hole: CORES }),
-    zone('ExecWest', '西側獨立辦公室', EXEC_WEST),
+    zone('CenterAisle', '雙核心中軸通道', ['中軸通道', '中軸', '夾道'], CENTER_AISLE),
+    zone('CoreMain', '主核心樓梯前廳', ['樓梯前廳', '樓梯', '逃生口'], expand(CORE_MAIN_STAIR_LOBBY, -WALL_CLEARANCE)),
+    zone('RingCorridor', '環狀主走道', ['環狀走道', '主走道', '走道'], RING_OUTER, { hole: CORES }),
+    zone('ExecWest', '西側獨立辦公室', ['獨立辦公室', '辦公室'], EXEC_WEST),
   ];
   if (FLOORS_WITH_NORTH_ROOMS.includes(floorId)) {
     zones.push(
-      zone('ConfNorth', '北側大型會議室', expand(NORTH_CONFERENCE_ROOM, -WALL_CLEARANCE), {
+      zone('ConfNorth', '北側大型會議室', ['會議室'], expand(NORTH_CONFERENCE_ROOM, -WALL_CLEARANCE), {
         insidePartition: true,
       }),
-      zone('BreakoutNE', '東北休憩區', expand(NORTH_BREAKOUT_ROOM, -WALL_CLEARANCE), {
+      zone('BreakoutNE', '東北休憩區', ['休憩區', '茶水'], expand(NORTH_BREAKOUT_ROOM, -WALL_CLEARANCE), {
         insidePartition: true,
       }),
     );
   } else {
-    zones.push(zone('NorthBay', '北翼設備作業區', NORTH_BAY));
+    zones.push(zone('NorthBay', '北翼設備作業區', ['設備作業區', '作業區', '北翼'], NORTH_BAY));
   }
-  if (floorId === LOBBY_FLOOR_ID) zones.push(zone('Lobby', '主出入口大廳', LOBBY));
+  if (floorId === LOBBY_FLOOR_ID) zones.push(zone('Lobby', '主出入口大廳', ['大廳', '出入口'], LOBBY));
   return zones;
 };
 
@@ -153,7 +159,7 @@ const camerasForFloor = (floorId: FloorId): CameraDefinition[] => {
     camera(
       '01',
       '西北角外環走道',
-      [SHELL.minX + CAMERA_CORNER_INSET, SHELL.minZ + CAMERA_CORNER_INSET],
+      [SHELL.minX + CAMERA_CORNER_INSET_X, SHELL.minZ + CAMERA_CORNER_INSET_Z],
       [conferenceMidX, conferenceMidZ],
       25,
       60,
@@ -169,14 +175,14 @@ const camerasForFloor = (floorId: FloorId): CameraDefinition[] => {
     camera(
       '03',
       '東南側外環走道',
-      [SHELL.maxX - CAMERA_CORNER_INSET, SHELL.maxZ - CAMERA_CORNER_INSET],
+      [SHELL.maxX - CAMERA_CORNER_INSET_X, SHELL.maxZ - CAMERA_CORNER_INSET_Z],
       [10, 4],
       17,
     ),
     camera(
       '04',
       '西南側外環走道',
-      [SHELL.minX + CAMERA_CORNER_INSET, SHELL.maxZ - CAMERA_CORNER_INSET],
+      [SHELL.minX + CAMERA_CORNER_INSET_X, SHELL.maxZ - CAMERA_CORNER_INSET_Z],
       [-9, 5],
       17,
     ),

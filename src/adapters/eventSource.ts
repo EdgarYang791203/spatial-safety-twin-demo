@@ -12,6 +12,17 @@ export interface TimelineState {
   replayEventId: string | null;
 }
 
+export interface EventClip {
+  eventId: string;
+  cameraId: string;
+  rangeSec: readonly [number, number];
+  mediaSrc: string | null;
+}
+
+export interface ClipSource {
+  requestClip(event: AgentEvent): Promise<EventClip>;
+}
+
 export interface TimelinePlayer {
   readonly events: readonly TimelineEvent[];
   readonly durationSec: number;

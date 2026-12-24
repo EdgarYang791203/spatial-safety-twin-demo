@@ -165,6 +165,9 @@ export function createMockTimelinePlayer(
     timer = null;
   };
 
+  const replayedClipRange = () =>
+    timeline.find((entry) => entry.event.id === replayEventId)?.event.clipRangeSec ?? null;
+
   const jumpTo = (sec: number, nextReplayEventId: string | null, nextPlaying: boolean) => {
     currentSec = Math.min(Math.max(sec, 0), durationSec);
     replayEventId = nextReplayEventId;
@@ -192,6 +195,12 @@ export function createMockTimelinePlayer(
       };
     },
     play() {
+      const clipRange = replayedClipRange();
+      if (clipRange) {
+        const isAtClipEnd = currentSec >= clipRange[1];
+        jumpTo(isAtClipEnd ? clipRange[0] : currentSec, replayEventId, true);
+        return;
+      }
       const isAtEnd = currentSec >= durationSec;
       jumpTo(isAtEnd ? 0 : currentSec, null, true);
     },
@@ -199,6 +208,11 @@ export function createMockTimelinePlayer(
       jumpTo(currentSec, replayEventId, false);
     },
     seek(sec) {
+      const clipRange = replayedClipRange();
+      if (clipRange) {
+        jumpTo(Math.min(Math.max(sec, clipRange[0]), clipRange[1]), replayEventId, playing);
+        return;
+      }
       jumpTo(sec, null, playing);
     },
     replayClip(eventId) {

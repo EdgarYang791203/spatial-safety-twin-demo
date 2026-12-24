@@ -1,5 +1,6 @@
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
+  Box3,
   BoxGeometry,
   BufferGeometry,
   Color,
@@ -9,19 +10,28 @@ import {
   Group,
   Mesh,
   MeshBasicMaterial,
+  MeshStandardMaterial,
   type Object3D,
   Path,
   Shape,
   ShapeGeometry,
+  SphereGeometry,
 } from 'three/webgpu';
 import { FLOOR_IDS, type Rect, SLAB_THICKNESS, floorBaseY } from '../scene/floorplan010';
 import {
+  CAMERA_MOUNT_HEIGHT,
   type CameraDefinition,
   SAFETY_CAMERAS,
   SAFETY_ZONES,
   type ZoneDefinition,
 } from '../scene/safetyPlacement';
-import type { AlertLevel, FloorId } from '../types/twin';
+import type {
+  AlertLevel,
+  CctvReviewState,
+  FloorId,
+  TrackedActor,
+  TrackedActorKind,
+} from '../types/twin';
 
 export interface SafetyLayer {
   group: Group;
@@ -29,6 +39,10 @@ export interface SafetyLayer {
   setCameraLevel(cameraId: string, level: AlertLevel): void;
   setSelectedCamera(cameraId: string | null): void;
   setHoveredCamera(cameraId: string | null): void;
+  setConcealedCamera(cameraId: string | null): void;
+  setTrackedActors(actors: readonly TrackedActor[]): void;
+  presentReview(review: CctvReviewState | null): void;
+  actorBounds(actor: TrackedActor, target: Box3): Box3;
   setFloorPresentation(floorId: FloorId, y: number, visibility: number): void;
   cameraPickTargetsOnFloors(floorIds: readonly FloorId[]): Object3D[];
   cameraOf(cameraId: string): CameraDefinition | null;
@@ -44,6 +58,7 @@ interface ZoneNode {
 }
 
 interface CameraNode {
+  group: Group;
   floorId: FloorId;
   level: AlertLevel;
   headMaterial: MeshBasicMaterial;
@@ -51,11 +66,27 @@ interface CameraNode {
   hitProxy: Mesh;
 }
 
+interface ActorNode {
+  actor: TrackedActor;
+  mesh: Mesh;
+  material: MeshStandardMaterial;
+}
+
+const ACTOR_SIZE: Record<TrackedActorKind, { width: number; height: number; depth: number }> = {
+  person: { width: 0.5, height: 1.75, depth: 0.5 },
+  object: { width: 0.55, height: 0.35, depth: 0.55 },
+  pile: { width: 0.9, height: 1.1, depth: 1.4 },
+};
+const ACTOR_COLOR: Record<AlertLevel, number> = {
+  normal: 0xe2e8f0,
+  warning: 0xfbbf24,
+  critical: 0xef4444,
+};
+
 const ZONE_LIFT = 0.015;
 const ZONE_BORDER_WIDTH = 0.12;
 const ZONE_RENDER_ORDER = 2;
 const CONE_RENDER_ORDER = 3;
-const CAMERA_MOUNT_HEIGHT = 3;
 const CONE_FLOOR_CLEARANCE = 0.04;
 const CONE_ARC_SEGMENTS = 16;
 const CAMERA_HIT_SIZE = 1.1;
@@ -139,6 +170,25 @@ const viewConeGeometry = (camera: CameraDefinition) => {
   return geometry;
 };
 
+const actorGeometry = (kind: TrackedActorKind) => {
+  const { width, height, depth } = ACTOR_SIZE[kind];
+  if (kind !== 'person') {
+    const crate = new BoxGeometry(width, height, depth);
+    crate.translate(0, height / 2, 0);
+    return crate;
+  }
+  const headRadius = 0.16;
+  const bodyHeight = height - headRadius * 2;
+  const body = new CylinderGeometry(width * 0.3, width * 0.42, bodyHeight, 10);
+  body.translate(0, bodyHeight / 2, 0);
+  const head = new SphereGeometry(headRadius, 10, 8);
+  head.translate(0, bodyHeight + headRadius, 0);
+  const parts = [body, head];
+  const merged = mergeGeometries(parts);
+  parts.forEach((part) => part.dispose());
+  return merged;
+};
+
 const cameraHeadGeometry = () => {
   const body = new BoxGeometry(0.32, 0.26, 0.6);
   const lens = new CylinderGeometry(0.11, 0.14, 0.22, 10);
@@ -212,6 +262,7 @@ export function createSafetyLayer(): SafetyLayer {
     cameraGroup.add(head, cone, hitProxy);
     floorGroups.get(camera.floorId)?.add(cameraGroup);
     cameraNodes.set(camera.cameraId, {
+      group: cameraGroup,
       floorId: camera.floorId,
       level: 'normal',
       headMaterial,
@@ -220,7 +271,50 @@ export function createSafetyLayer(): SafetyLayer {
     });
   }
 
+  const actorGeometries = new Map<TrackedActorKind, BufferGeometry>();
+  const actorNodes = new Map<string, ActorNode>();
+  let concealedCameraId: string | null = null;
+
+  const actorGeometryFor = (kind: TrackedActorKind) => {
+    let geometry = actorGeometries.get(kind);
+    if (!geometry) {
+      geometry = actorGeometry(kind);
+      actorGeometries.set(kind, geometry);
+    }
+    return geometry;
+  };
+
+  const createActorNode = (actor: TrackedActor): ActorNode => {
+    const material = new MeshStandardMaterial({ roughness: 0.7, transparent: true });
+    const mesh = new Mesh(actorGeometryFor(actor.kind), material);
+    mesh.name = actor.id;
+    floorGroups.get(actor.floorId)?.add(mesh);
+    return { actor, mesh, material };
+  };
+
   const scratchColor = new Color();
+  let liveActors: readonly TrackedActor[] = [];
+  let review: CctvReviewState | null = null;
+
+  const showActors = (actors: readonly TrackedActor[]) => {
+    const presentIds = new Set(actors.map((actor) => actor.id));
+    for (const [actorId, node] of actorNodes) node.mesh.visible = presentIds.has(actorId);
+    for (const actor of actors) {
+      let node = actorNodes.get(actor.id);
+      if (!node) {
+        node = createActorNode(actor);
+        actorNodes.set(actor.id, node);
+      }
+      node.actor = actor;
+      node.mesh.position.set(actor.x, SLAB_THICKNESS, actor.z);
+      node.material.color.set(ACTOR_COLOR[actor.level]);
+    }
+  };
+
+  const zoneLevelOf = (zoneId: string, node: ZoneNode) =>
+    review ? (review.zoneLevels.get(zoneId) ?? 'normal') : node.level;
+  const cameraLevelOf = (cameraId: string, node: CameraNode) =>
+    review ? (review.cameraLevels.get(cameraId) ?? 'normal') : node.level;
 
   const coneOpacityOf = (cameraId: string, level: AlertLevel, timeSec: number) => {
     if (level !== 'normal') return CONE_OPACITY[level] * pulse(level, timeSec);
@@ -245,6 +339,30 @@ export function createSafetyLayer(): SafetyLayer {
     setHoveredCamera(cameraId) {
       hoveredCameraId = cameraId;
     },
+    setConcealedCamera(cameraId) {
+      if (concealedCameraId === cameraId) return;
+      const previous = concealedCameraId ? cameraNodes.get(concealedCameraId) : undefined;
+      if (previous) previous.group.visible = true;
+      const next = cameraId ? cameraNodes.get(cameraId) : undefined;
+      if (next) next.group.visible = false;
+      concealedCameraId = cameraId;
+    },
+    setTrackedActors(actors) {
+      liveActors = actors;
+      if (!review) showActors(actors);
+    },
+    presentReview(nextReview) {
+      if (review === nextReview) return;
+      review = nextReview;
+      showActors(nextReview ? nextReview.actors : liveActors);
+    },
+    actorBounds(actor, target) {
+      const { width, height, depth } = ACTOR_SIZE[actor.kind];
+      const floorY = floorBaseY(actor.floorId) + SLAB_THICKNESS;
+      target.min.set(actor.x - width / 2, floorY, actor.z - depth / 2);
+      target.max.set(actor.x + width / 2, floorY + height, actor.z + depth / 2);
+      return target;
+    },
     setFloorPresentation(floorId, y, visibility) {
       const floorGroup = floorGroups.get(floorId);
       if (!floorGroup) return;
@@ -266,23 +384,28 @@ export function createSafetyLayer(): SafetyLayer {
       return zoneDefinitions.get(zoneId) ?? null;
     },
     update(timeSec) {
-      for (const node of zoneNodes.values()) {
+      for (const [zoneId, node] of zoneNodes) {
         const visibility = floorVisibility.get(node.floorId) ?? 1;
-        const intensity = pulse(node.level, timeSec);
-        scratchColor.set(LEVEL_COLOR[node.level]);
+        const level = zoneLevelOf(zoneId, node);
+        const intensity = pulse(level, timeSec);
+        scratchColor.set(LEVEL_COLOR[level]);
         node.fillMaterial.color.copy(scratchColor);
         node.borderMaterial.color.copy(scratchColor);
-        node.fillMaterial.opacity = ZONE_FILL_OPACITY[node.level] * intensity * visibility;
-        node.borderMaterial.opacity = ZONE_BORDER_OPACITY[node.level] * visibility;
+        node.fillMaterial.opacity = ZONE_FILL_OPACITY[level] * intensity * visibility;
+        node.borderMaterial.opacity = ZONE_BORDER_OPACITY[level] * visibility;
+      }
+      for (const node of actorNodes.values()) {
+        node.material.opacity = floorVisibility.get(node.actor.floorId) ?? 1;
       }
       for (const [cameraId, node] of cameraNodes) {
         const visibility = floorVisibility.get(node.floorId) ?? 1;
         const isHighlighted = cameraId === selectedCameraId || cameraId === hoveredCameraId;
-        scratchColor.set(node.level === 'normal' ? CAMERA_IDLE_COLOR : LEVEL_COLOR[node.level]);
+        const level = cameraLevelOf(cameraId, node);
+        scratchColor.set(level === 'normal' ? CAMERA_IDLE_COLOR : LEVEL_COLOR[level]);
         node.coneMaterial.color.copy(scratchColor);
-        node.coneMaterial.opacity = coneOpacityOf(cameraId, node.level, timeSec) * visibility;
+        node.coneMaterial.opacity = coneOpacityOf(cameraId, level, timeSec) * visibility;
         node.headMaterial.color.copy(scratchColor);
-        if (node.level === 'normal' && !isHighlighted) node.headMaterial.color.multiplyScalar(0.75);
+        if (level === 'normal' && !isHighlighted) node.headMaterial.color.multiplyScalar(0.75);
         node.headMaterial.opacity = visibility;
       }
     },

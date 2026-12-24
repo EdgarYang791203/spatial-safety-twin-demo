@@ -1,122 +1,130 @@
-import type { AlertLevel } from '../types/twin';
-
-export interface TrackingBox {
-  label: string;
-  level: AlertLevel;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
+import type { AlertLevel, FloorId, TrackedActor, TrackedActorKind } from '../types/twin';
 
 interface TrackKeyframe {
   sec: number;
   x: number;
-  y: number;
-  width: number;
-  height: number;
+  z: number;
   level?: AlertLevel;
 }
 
 interface Track {
-  cameraId: string;
+  id: string;
   label: string;
+  kind: TrackedActorKind;
+  floorId: FloorId;
   keyframes: readonly TrackKeyframe[];
 }
 
 export const CCTV_MEDIA_SOURCES: Readonly<Partial<Record<string, string>>> = {};
 
+const AISLE_X = -1.9;
+const STAIR_DOOR = { x: -1.35, z: 1 };
+const DROP_POINT = { x: -2.1, z: 2.4 };
+
 const TRACKS: readonly Track[] = [
   {
-    cameraId: 'CAM_2F_01',
+    id: 'track-patrol-2f',
     label: '巡檢人員',
+    kind: 'person',
+    floorId: '2F',
     keyframes: [
-      { sec: 0, x: 0.12, y: 0.42, width: 0.07, height: 0.3 },
-      { sec: 8, x: 0.48, y: 0.4, width: 0.065, height: 0.28 },
-      { sec: 15, x: 0.82, y: 0.44, width: 0.07, height: 0.3 },
+      { sec: 0, x: -13, z: -8.6 },
+      { sec: 8, x: -3, z: -9.4 },
+      { sec: 15, x: 7, z: -8.6 },
     ],
   },
   {
-    cameraId: 'CAM_3F_02',
+    id: 'track-carrier-3f',
     label: '人員',
+    kind: 'person',
+    floorId: '3F',
     keyframes: [
-      { sec: 12, x: 0.56, y: 0.3, width: 0.06, height: 0.26 },
-      { sec: 16, x: 0.47, y: 0.44, width: 0.085, height: 0.36 },
-      { sec: 20, x: 0.2, y: 0.5, width: 0.1, height: 0.42 },
+      { sec: 12, x: AISLE_X, z: 6.6 },
+      { sec: 16, x: AISLE_X, z: 3 },
+      { sec: 20, x: AISLE_X + 0.4, z: 7.6 },
     ],
   },
   {
-    cameraId: 'CAM_3F_02',
+    id: 'track-dropped-3f',
     label: '掉落物',
+    kind: 'object',
+    floorId: '3F',
     keyframes: [
-      { sec: 16, x: 0.5, y: 0.74, width: 0.09, height: 0.08, level: 'normal' },
-      { sec: 18, x: 0.5, y: 0.74, width: 0.09, height: 0.08, level: 'warning' },
-      { sec: 23, x: 0.5, y: 0.74, width: 0.09, height: 0.08, level: 'critical' },
-      { sec: 27, x: 0.5, y: 0.74, width: 0.09, height: 0.08 },
+      { sec: 16, ...DROP_POINT },
+      { sec: 18, ...DROP_POINT, level: 'warning' },
+      { sec: 23, ...DROP_POINT, level: 'critical' },
+      { sec: 27, ...DROP_POINT },
     ],
   },
   {
-    cameraId: 'CAM_3F_02',
+    id: 'track-mover-3f',
     label: '搬運人員',
+    kind: 'person',
+    floorId: '3F',
     keyframes: [
-      { sec: 27, x: 0.8, y: 0.38, width: 0.08, height: 0.34 },
-      { sec: 31, x: 0.66, y: 0.36, width: 0.075, height: 0.32 },
-      { sec: 34, x: 0.9, y: 0.4, width: 0.08, height: 0.34 },
+      { sec: 27, x: AISLE_X, z: 7.4 },
+      { sec: 30, x: AISLE_X - 0.3, z: 1.6 },
+      { sec: 34, x: AISLE_X, z: 7.6 },
     ],
   },
   {
-    cameraId: 'CAM_3F_02',
+    id: 'track-blockage-3f',
     label: '堵塞物',
+    kind: 'pile',
+    floorId: '3F',
     keyframes: [
-      { sec: 30, x: 0.58, y: 0.5, width: 0.16, height: 0.22, level: 'warning' },
-      { sec: 33, x: 0.58, y: 0.5, width: 0.16, height: 0.22, level: 'critical' },
-      { sec: 42, x: 0.58, y: 0.5, width: 0.16, height: 0.22 },
+      { sec: 30, ...STAIR_DOOR, level: 'warning' },
+      { sec: 33, ...STAIR_DOOR, level: 'critical' },
+      { sec: 42, ...STAIR_DOOR },
     ],
   },
   {
-    cameraId: 'CAM_4F_01',
+    id: 'track-visitor-4f',
     label: '人員',
+    kind: 'person',
+    floorId: '4F',
     keyframes: [
-      { sec: 45, x: 0.9, y: 0.4, width: 0.05, height: 0.22 },
-      { sec: 51, x: 0.7, y: 0.36, width: 0.045, height: 0.2 },
+      { sec: 45, x: -9, z: -10.4 },
+      { sec: 51, x: -1.3, z: -9.8 },
     ],
   },
   {
-    cameraId: 'CAM_4F_01',
+    id: 'track-intruder-4f',
     label: '未授權人員',
+    kind: 'person',
+    floorId: '4F',
     keyframes: [
-      { sec: 51, x: 0.7, y: 0.36, width: 0.045, height: 0.2, level: 'critical' },
-      { sec: 56, x: 0.58, y: 0.33, width: 0.04, height: 0.18 },
-      { sec: 60, x: 0.62, y: 0.34, width: 0.04, height: 0.18 },
+      { sec: 51, x: -1.3, z: -9.8, level: 'critical' },
+      { sec: 55, x: 1.6, z: -10.6 },
+      { sec: 60, x: 3.4, z: -9.2 },
     ],
   },
 ];
 
 const lerp = (from: number, to: number, ratio: number) => from + (to - from) * ratio;
 
-const boxAt = (track: Track, sec: number): TrackingBox | null => {
+const actorAt = (track: Track, sec: number): TrackedActor | null => {
   let level: AlertLevel = 'normal';
   for (let index = 0; index < track.keyframes.length - 1; index += 1) {
     const from = track.keyframes[index];
     const to = track.keyframes[index + 1];
     if (!from || !to) continue;
     level = from.level ?? level;
-    if (sec < from.sec || sec > to.sec) continue;
+    if (sec < from.sec || sec >= to.sec) continue;
     const ratio = (sec - from.sec) / (to.sec - from.sec || 1);
     return {
+      id: track.id,
       label: track.label,
-      level,
+      kind: track.kind,
+      floorId: track.floorId,
       x: lerp(from.x, to.x, ratio),
-      y: lerp(from.y, to.y, ratio),
-      width: lerp(from.width, to.width, ratio),
-      height: lerp(from.height, to.height, ratio),
+      z: lerp(from.z, to.z, ratio),
+      level,
     };
   }
   return null;
 };
 
-export function trackingBoxesAt(cameraId: string, sec: number): TrackingBox[] {
-  return TRACKS.filter((track) => track.cameraId === cameraId)
-    .map((track) => boxAt(track, sec))
-    .filter((box): box is TrackingBox => box !== null);
+export function trackedActorsAt(sec: number): TrackedActor[] {
+  return TRACKS.map((track) => actorAt(track, sec)).filter((actor): actor is TrackedActor => actor !== null);
 }
