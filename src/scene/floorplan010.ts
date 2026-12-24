@@ -129,6 +129,8 @@ export const northPartitionWallsFor = (floorId: FloorId): readonly WallSegment[]
   FLOORS_WITH_NORTH_PARTITIONS.includes(floorId) ? NORTH_PARTITION_WALLS : [];
 
 export const NORTH_CONFERENCE_ROOM: Rect = rectFromPx(1150, 1478, 165, 432);
+export const NORTH_BREAKOUT_ROOM: Rect = rectFromPx(1672, 2050, 165, 432);
+export const CORE_MAIN_STAIR_LOBBY: Rect = rectFromPx(1152, 1300, 708, 853);
 
 export const LOBBY_ENTRANCE_GAP = { minX: -3, maxX: 3 };
 export const LOBBY_FLOOR_ID: FloorId = '1F';

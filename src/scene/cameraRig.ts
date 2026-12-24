@@ -88,3 +88,8 @@ export const equipmentCloseupView = (x: number, baseY: number, z: number): Camer
   position: [x + 8, baseY + 19, z + 19],
   target: [x, baseY + 1, z],
 });
+
+export const areaCloseupView = (x: number, baseY: number, z: number): CameraView => ({
+  position: [x + 10, baseY + 29, z + 29],
+  target: [x, baseY + 1, z],
+});

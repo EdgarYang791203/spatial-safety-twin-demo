@@ -1,8 +1,17 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted } from 'vue';
-import type { FloorId } from '../types/twin';
+import type { AlertLevel, FloorId } from '../types/twin';
 
-defineProps<{ activeFloor: FloorId | null }>();
+defineProps<{
+  activeFloor: FloorId | null;
+  floorLevels: Readonly<Partial<Record<FloorId, AlertLevel>>>;
+}>();
+
+const ALERT_DOT_CLASS: Record<AlertLevel, string> = {
+  normal: 'hidden',
+  warning: 'bg-amber-400',
+  critical: 'animate-pulse bg-red-500',
+};
 
 const emit = defineEmits<{
   selectFloor: [floorId: FloorId];
@@ -49,7 +58,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown));
       v-for="floorId in FLOORS_TOP_DOWN"
       :key="floorId"
       type="button"
-      class="min-w-12 rounded px-3 py-2 text-sm font-medium transition-colors"
+      class="relative min-w-12 rounded px-3 py-2 text-sm font-medium transition-colors"
       :class="
         activeFloor === floorId
           ? 'bg-teal-400 text-slate-950'
@@ -59,6 +68,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown));
       @click="emit('selectFloor', floorId)"
     >
       {{ floorId }}
+      <span
+        class="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full ring-2 ring-slate-900"
+        :class="ALERT_DOT_CLASS[floorLevels[floorId] ?? 'normal']"
+      />
     </button>
   </nav>
 </template>

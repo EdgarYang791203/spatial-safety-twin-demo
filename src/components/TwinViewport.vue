@@ -13,6 +13,7 @@ const emit = defineEmits<{
   partitionXRayChange: [enabled: boolean];
   equipmentHover: [hover: EquipmentHover | null];
   equipmentPicked: [equipmentId: string];
+  cameraPicked: [cameraId: string];
   ready: [backend: RendererBackendKind];
   failed: [message: string];
 }>();
@@ -34,6 +35,7 @@ onMounted(async () => {
     createdEngine.onPartitionXRayChange((enabled) => emit('partitionXRayChange', enabled));
     createdEngine.onEquipmentHover((hover) => emit('equipmentHover', hover));
     createdEngine.onEquipmentPicked((equipmentId) => emit('equipmentPicked', equipmentId));
+    createdEngine.onCameraPicked((cameraId) => emit('cameraPicked', cameraId));
     emit('ready', createdEngine.backend);
   } catch (error) {
     emit('failed', error instanceof Error ? error.message : String(error));
@@ -55,6 +57,10 @@ defineExpose({
   focusEquipment: (equipmentId: string) => engine.value?.focusEquipment(equipmentId),
   clearEquipmentSelection: () => engine.value?.clearEquipmentSelection(),
   setZoneStatus: (zoneId: string, level: AlertLevel) => engine.value?.setZoneStatus(zoneId, level),
+  setCameraStatus: (cameraId: string, level: AlertLevel) => engine.value?.setCameraStatus(cameraId, level),
+  selectCamera: (cameraId: string | null) => engine.value?.selectCamera(cameraId),
+  focusCamera: (cameraId: string) => engine.value?.focusCamera(cameraId),
+  focusZone: (zoneId: string) => engine.value?.focusZone(zoneId),
 });
 </script>
 

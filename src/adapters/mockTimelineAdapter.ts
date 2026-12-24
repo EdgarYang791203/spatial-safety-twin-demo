@@ -1,7 +1,9 @@
 import type { TimelineEvent } from '../types/twin';
-import type { AgentEventHandler, AgentEventSource } from './eventSource';
+import type { AgentEventHandler, TimelinePlayer, TimelineState } from './eventSource';
 
 const SITE_ID = 'HQ';
+const TIMELINE_DURATION_SEC = 60;
+const TICK_INTERVAL_MS = 100;
 const TIMELINE_START = Date.parse('2026-12-23T19:30:00+08:00');
 
 const isoAt = (atSec: number) => new Date(TIMELINE_START + atSec * 1000).toISOString();
@@ -40,9 +42,25 @@ export const MOCK_TIMELINE: readonly TimelineEvent[] = [
     },
   },
   {
-    atSec: 33,
+    atSec: 23,
     event: {
       id: 'evt-0003',
+      timestamp: isoAt(23),
+      siteId: SITE_ID,
+      floorId: '3F',
+      sourceCameraId: 'CAM_3F_02',
+      targetZoneId: 'ZONE_3F_CenterAisle',
+      eventType: 'camera_blindspot',
+      level: 'critical',
+      confidence: 0.86,
+      summary: '3F 中軸通道掉落物滯留於攝影機盲區邊緣超過 5 秒，升級為盲區告警。',
+      clipRangeSec: [12, 27],
+    },
+  },
+  {
+    atSec: 33,
+    event: {
+      id: 'evt-0004',
       timestamp: isoAt(33),
       siteId: SITE_ID,
       floorId: '3F',
@@ -58,7 +76,7 @@ export const MOCK_TIMELINE: readonly TimelineEvent[] = [
   {
     atSec: 51,
     event: {
-      id: 'evt-0004',
+      id: 'evt-0005',
       timestamp: isoAt(51),
       siteId: SITE_ID,
       floorId: '4F',
@@ -73,28 +91,122 @@ export const MOCK_TIMELINE: readonly TimelineEvent[] = [
   },
 ];
 
-export function createMockTimelineAdapter(
-  timeline: readonly TimelineEvent[] = MOCK_TIMELINE,
-): AgentEventSource {
-  const handlers = new Set<AgentEventHandler>();
-  let timers: ReturnType<typeof setTimeout>[] = [];
+const isActiveAt = (entry: TimelineEvent, sec: number) =>
+  entry.atSec <= sec && sec < entry.event.clipRangeSec[1];
 
-  const stop = () => {
-    timers.forEach(clearTimeout);
-    timers = [];
+export function createMockTimelinePlayer(
+  timeline: readonly TimelineEvent[] = MOCK_TIMELINE,
+  durationSec = TIMELINE_DURATION_SEC,
+): TimelinePlayer {
+  const stateHandlers = new Set<(state: TimelineState) => void>();
+  const triggerHandlers = new Set<AgentEventHandler>();
+  let currentSec = 0;
+  let playing = true;
+  let replayEventId: string | null = null;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let lastTickMs = 0;
+
+  const getState = (): TimelineState => ({
+    currentSec,
+    durationSec,
+    playing,
+    activeEvents: timeline.filter((entry) => isActiveAt(entry, currentSec)).map((entry) => entry.event),
+    replayEventId,
+  });
+
+  const publish = () => {
+    const state = getState();
+    stateHandlers.forEach((handler) => handler(state));
+  };
+
+  const announceCrossed = (fromSec: number, toSec: number) => {
+    for (const { atSec, event } of timeline) {
+      if (fromSec < atSec && atSec <= toSec) triggerHandlers.forEach((handler) => handler(event));
+    }
+  };
+
+  const advance = (elapsedSec: number) => {
+    const previousSec = currentSec;
+    const nextSec = previousSec + elapsedSec;
+    const replayed = timeline.find((entry) => entry.event.id === replayEventId);
+    if (replayed) {
+      const clipEndSec = replayed.event.clipRangeSec[1];
+      currentSec = Math.min(nextSec, clipEndSec);
+      if (currentSec >= clipEndSec) playing = false;
+      return;
+    }
+    if (nextSec >= durationSec) {
+      announceCrossed(previousSec, durationSec);
+      currentSec = nextSec - durationSec;
+      announceCrossed(-1, currentSec);
+      return;
+    }
+    currentSec = nextSec;
+    announceCrossed(previousSec, currentSec);
+  };
+
+  const tick = () => {
+    const nowMs = performance.now();
+    const elapsedSec = (nowMs - lastTickMs) / 1000;
+    lastTickMs = nowMs;
+    if (!playing) return;
+    advance(elapsedSec);
+    publish();
+  };
+
+  const startTicking = () => {
+    if (timer) return;
+    lastTickMs = performance.now();
+    timer = setInterval(tick, TICK_INTERVAL_MS);
+  };
+
+  const stopTicking = () => {
+    if (timer) clearInterval(timer);
+    timer = null;
+  };
+
+  const jumpTo = (sec: number, nextReplayEventId: string | null, nextPlaying: boolean) => {
+    currentSec = Math.min(Math.max(sec, 0), durationSec);
+    replayEventId = nextReplayEventId;
+    playing = nextPlaying;
+    publish();
   };
 
   return {
+    events: timeline,
+    durationSec,
+    getState,
     subscribe(handler) {
-      handlers.add(handler);
-      return () => handlers.delete(handler);
+      stateHandlers.add(handler);
+      startTicking();
+      handler(getState());
+      return () => {
+        stateHandlers.delete(handler);
+        if (stateHandlers.size === 0) stopTicking();
+      };
     },
-    start() {
-      stop();
-      timers = timeline.map(({ atSec, event }) =>
-        setTimeout(() => handlers.forEach((handler) => handler(event)), atSec * 1000),
-      );
+    onEventTriggered(handler) {
+      triggerHandlers.add(handler);
+      return () => {
+        triggerHandlers.delete(handler);
+      };
     },
-    stop,
+    play() {
+      const isAtEnd = currentSec >= durationSec;
+      jumpTo(isAtEnd ? 0 : currentSec, null, true);
+    },
+    pause() {
+      jumpTo(currentSec, replayEventId, false);
+    },
+    seek(sec) {
+      jumpTo(sec, null, playing);
+    },
+    replayClip(eventId) {
+      const replayed = timeline.find((entry) => entry.event.id === eventId);
+      if (replayed) jumpTo(replayed.event.clipRangeSec[0], eventId, true);
+    },
+    restart() {
+      jumpTo(0, null, true);
+    },
   };
 }

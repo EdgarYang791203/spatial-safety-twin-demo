@@ -12,11 +12,17 @@ import {
   Vector3,
 } from 'three/webgpu';
 import { type FloorHandle, applyPartitionXRay } from '../layers/architectureLayer';
-import { createSafetyMonitoringGroup } from '../layers/safetyLayer';
+import { createSafetyLayer } from '../layers/safetyLayer';
 import { createTelemetryLayer } from '../layers/telemetryLayer';
 import type { AlertLevel, EquipmentSnapshot, FloorId } from '../types/twin';
 import { type BuildingModelSource, loadBuildingModel } from './buildingModel';
-import { OVERVIEW_VIEW, createCameraRig, equipmentCloseupView, floorCloseupView } from './cameraRig';
+import {
+  OVERVIEW_VIEW,
+  areaCloseupView,
+  createCameraRig,
+  equipmentCloseupView,
+  floorCloseupView,
+} from './cameraRig';
 import { createEmitter } from './emitter';
 import { FLOOR_IDS } from './floorplan010';
 import { type RendererBackendKind, createRenderer } from './renderer';
@@ -35,6 +41,10 @@ export interface TwinEngine {
   toggleFloor(floorId: FloorId): void;
   showOverview(): void;
   setZoneStatus(zoneId: string, level: AlertLevel): void;
+  setCameraStatus(cameraId: string, level: AlertLevel): void;
+  selectCamera(cameraId: string | null): void;
+  focusCamera(cameraId: string): void;
+  focusZone(zoneId: string): void;
   setPartitionXRay(enabled: boolean): void;
   setEquipmentSnapshots(snapshots: readonly EquipmentSnapshot[]): void;
   focusEquipment(equipmentId: string): void;
@@ -43,7 +53,13 @@ export interface TwinEngine {
   onPartitionXRayChange(listener: (enabled: boolean) => void): () => void;
   onEquipmentHover(listener: (hover: EquipmentHover | null) => void): () => void;
   onEquipmentPicked(listener: (equipmentId: string) => void): () => void;
+  onCameraPicked(listener: (cameraId: string) => void): () => void;
   dispose(): void;
+}
+
+interface InteractiveHit {
+  equipmentId?: string;
+  cameraId?: string;
 }
 
 interface FloorCutawayState {
@@ -88,9 +104,9 @@ export async function createTwinEngine(
   const scene = new Scene();
   scene.background = new Color(BACKGROUND_COLOR);
 
-  const safetyGroup = createSafetyMonitoringGroup();
+  const safety = createSafetyLayer();
   const telemetry = createTelemetryLayer();
-  scene.add(building.root, safetyGroup, telemetry.group);
+  scene.add(building.root, safety.group, telemetry.group);
 
   const grid = new GridHelper(GRID_SIZE, GRID_DIVISIONS, 0x1e3a52, 0x122030);
   grid.position.y = GRID_Y;
@@ -112,7 +128,7 @@ export async function createTwinEngine(
   const partitionXRayChanged = createEmitter<boolean>();
   const equipmentHovered = createEmitter<EquipmentHover | null>();
   const equipmentPicked = createEmitter<string>();
-  const zoneLevels = new Map<string, AlertLevel>();
+  const cameraPicked = createEmitter<string>();
   let activeFloor: FloorId | null = null;
   let partitionXRayEnabled = false;
 
@@ -169,6 +185,36 @@ export async function createTwinEngine(
     if (placement.insidePartition) setPartitionXRay(true);
   };
 
+  const focusArea = (floorId: FloorId, x: number, z: number) => {
+    const state = cutawayStates[FLOOR_IDS.indexOf(floorId)];
+    if (!state) return;
+    applyCutawayTargets(floorId);
+    cameraRig.flyTo(areaCloseupView(x, state.floor.baseY, z));
+    setActiveFloor(floorId);
+  };
+
+  const focusCamera = (cameraId: string) => {
+    const definition = safety.cameraOf(cameraId);
+    if (!definition) return;
+    safety.setSelectedCamera(cameraId);
+    focusArea(
+      definition.floorId,
+      (definition.x + definition.aimX) / 2,
+      (definition.z + definition.aimZ) / 2,
+    );
+  };
+
+  const focusZone = (zoneId: string) => {
+    const zone = safety.zoneOf(zoneId);
+    if (!zone) return;
+    focusArea(
+      zone.floorId,
+      (zone.outline.minX + zone.outline.maxX) / 2,
+      (zone.outline.minZ + zone.outline.maxZ) / 2,
+    );
+    if (zone.insidePartition) setPartitionXRay(true);
+  };
+
   const updateCutaway = (deltaSec: number) => {
     const blend = 1 - Math.exp(-deltaSec * CUTAWAY_DAMPING);
     for (const state of cutawayStates) {
@@ -181,6 +227,7 @@ export async function createTwinEngine(
         material.opacity = baseOpacity * state.visibility;
       }
       telemetry.setFloorPresentation(state.floor.id, floorY, state.visibility);
+      safety.setFloorPresentation(state.floor.id, floorY, state.visibility);
     }
   };
 
@@ -199,13 +246,17 @@ export async function createTwinEngine(
     raycaster.setFromCamera(pointerNdc, camera);
   };
 
-  const pickEquipment = (clientX: number, clientY: number): string | null => {
+  const pickInteractive = (clientX: number, clientY: number): InteractiveHit => {
     aimRaycaster(clientX, clientY);
     const shownStates = shownFloorStates();
-    const equipmentTargets = telemetry.pickTargetsOnFloors(shownStates.map((state) => state.floor.id));
-    const slabOccluders = shownStates.map((state) => state.floor.slab);
-    const [hit] = raycaster.intersectObjects([...equipmentTargets, ...slabOccluders], false);
-    return (hit?.object.userData.equipmentId as string | undefined) ?? null;
+    const shownFloorIds = shownStates.map((state) => state.floor.id);
+    const targets = [
+      ...telemetry.pickTargetsOnFloors(shownFloorIds),
+      ...safety.cameraPickTargetsOnFloors(shownFloorIds),
+      ...shownStates.map((state) => state.floor.slab),
+    ];
+    const [hit] = raycaster.intersectObjects(targets, false);
+    return (hit?.object.userData ?? {}) as InteractiveHit;
   };
 
   const findFloorId = (object: Object3D | null): FloorId | null => {
@@ -224,6 +275,7 @@ export async function createTwinEngine(
   };
 
   let hoveredEquipmentId: string | null = null;
+  let hoveredCameraId: string | null = null;
   let lastReportedHover: EquipmentHover | null = null;
   let pendingHoverPointer: { x: number; y: number } | null = null;
 
@@ -231,11 +283,22 @@ export async function createTwinEngine(
     if (hoveredEquipmentId === equipmentId) return;
     hoveredEquipmentId = equipmentId;
     telemetry.setHovered(equipmentId);
-    canvas.style.cursor = equipmentId ? 'pointer' : '';
     if (!equipmentId) {
       lastReportedHover = null;
       equipmentHovered.emit(null);
     }
+  };
+
+  const setHoveredCamera = (cameraId: string | null) => {
+    if (hoveredCameraId === cameraId) return;
+    hoveredCameraId = cameraId;
+    safety.setHoveredCamera(cameraId);
+  };
+
+  const applyHover = (hit: InteractiveHit) => {
+    setHoveredEquipment(hit.equipmentId ?? null);
+    setHoveredCamera(hit.cameraId ?? null);
+    canvas.style.cursor = hit.equipmentId || hit.cameraId ? 'pointer' : '';
   };
 
   const reportHoverPosition = () => {
@@ -257,7 +320,7 @@ export async function createTwinEngine(
 
   const updateHover = () => {
     if (pendingHoverPointer) {
-      setHoveredEquipment(pickEquipment(pendingHoverPointer.x, pendingHoverPointer.y));
+      applyHover(pickInteractive(pendingHoverPointer.x, pendingHoverPointer.y));
       pendingHoverPointer = null;
     }
     reportHoverPosition();
@@ -271,7 +334,7 @@ export async function createTwinEngine(
 
   const handlePointerMove = (event: PointerEvent) => {
     if (event.buttons !== 0) {
-      setHoveredEquipment(null);
+      applyHover({});
       return;
     }
     pendingHoverPointer = { x: event.clientX, y: event.clientY };
@@ -279,7 +342,7 @@ export async function createTwinEngine(
 
   const handlePointerLeave = () => {
     pendingHoverPointer = null;
-    setHoveredEquipment(null);
+    applyHover({});
   };
 
   const handlePointerUp = (event: PointerEvent) => {
@@ -287,9 +350,13 @@ export async function createTwinEngine(
     const moved = Math.hypot(event.clientX - pointerDownAt.x, event.clientY - pointerDownAt.y);
     pointerDownAt = null;
     if (moved > CLICK_MOVE_TOLERANCE_PX) return;
-    const equipmentId = pickEquipment(event.clientX, event.clientY);
-    if (equipmentId) {
-      equipmentPicked.emit(equipmentId);
+    const hit = pickInteractive(event.clientX, event.clientY);
+    if (hit.equipmentId) {
+      equipmentPicked.emit(hit.equipmentId);
+      return;
+    }
+    if (hit.cameraId) {
+      cameraPicked.emit(hit.cameraId);
       return;
     }
     const floorId = pickFloor(event.clientX, event.clientY);
@@ -323,6 +390,7 @@ export async function createTwinEngine(
     cameraRig.update(nowMs);
     camera.updateMatrixWorld();
     telemetry.update(nowMs / 1000);
+    safety.update(nowMs / 1000);
     updateHover();
     renderer.render(scene, camera);
   });
@@ -345,8 +413,16 @@ export async function createTwinEngine(
     toggleFloor,
     showOverview,
     setZoneStatus(zoneId, level) {
-      zoneLevels.set(zoneId, level);
+      safety.setZoneLevel(zoneId, level);
     },
+    setCameraStatus(cameraId, level) {
+      safety.setCameraLevel(cameraId, level);
+    },
+    selectCamera(cameraId) {
+      safety.setSelectedCamera(cameraId);
+    },
+    focusCamera,
+    focusZone,
     setPartitionXRay,
     setEquipmentSnapshots(snapshots) {
       telemetry.syncSnapshots(snapshots);
@@ -359,6 +435,7 @@ export async function createTwinEngine(
     onPartitionXRayChange: partitionXRayChanged.on,
     onEquipmentHover: equipmentHovered.on,
     onEquipmentPicked: equipmentPicked.on,
+    onCameraPicked: cameraPicked.on,
     dispose() {
       void renderer.setAnimationLoop(null);
       resizeObserver.disconnect();
@@ -371,7 +448,7 @@ export async function createTwinEngine(
       partitionXRayChanged.clear();
       equipmentHovered.clear();
       equipmentPicked.clear();
-      zoneLevels.clear();
+      cameraPicked.clear();
       cameraRig.dispose();
       disposeSceneResources();
       void renderer.dispose();
