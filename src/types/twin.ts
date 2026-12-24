@@ -109,6 +109,8 @@ export type EquipmentCategory = 'panel' | 'hvac' | 'conveyor' | 'ups' | 'sensor'
 
 export type SimulationScenario = 'normal' | 'peak' | 'fault_drill';
 
+export type TimelineProfile = 'off_peak' | 'stress_test';
+
 export interface EquipmentMetric {
   key: string;
   label: string;

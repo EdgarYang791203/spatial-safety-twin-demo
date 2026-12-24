@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { SimulationScenario } from '../types/twin';
+import { SCENARIO_LABEL, SCENARIO_ORDER } from './scenarioLabels';
 
 defineProps<{
   xrayEnabled: boolean;
@@ -12,11 +13,7 @@ const emit = defineEmits<{
   reset: [];
 }>();
 
-const SCENARIO_OPTIONS: readonly { id: SimulationScenario; label: string }[] = [
-  { id: 'normal', label: '正常運轉' },
-  { id: 'peak', label: '高負載' },
-  { id: 'fault_drill', label: '異常演練' },
-];
+const SCENARIO_OPTIONS = SCENARIO_ORDER.map((id) => ({ id, label: SCENARIO_LABEL[id] }));
 </script>
 
 <template>

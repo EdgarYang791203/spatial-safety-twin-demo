@@ -11,7 +11,7 @@ const emit = defineEmits<{ select: [equipmentId: string] }>();
 </script>
 
 <template>
-  <section class="min-h-0 overflow-y-auto p-2" aria-label="機具清單">
+  <section class="scrollbar-slim min-h-0 overflow-y-auto p-2" aria-label="機具清單">
     <ul>
       <li v-for="snapshot in snapshots" :key="snapshot.equipmentId">
         <button

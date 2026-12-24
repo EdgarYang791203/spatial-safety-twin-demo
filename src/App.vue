@@ -6,7 +6,7 @@ import { trackedActorsAt } from './adapters/mockCctvTracks';
 import { createMockClipSource } from './adapters/mockClipSource';
 import { createMockEquipmentAdapter } from './adapters/mockEquipmentAdapter';
 import { COPILOT_PRESET_QUESTIONS, createMockLlmCopilot } from './adapters/mockLlmAdapter';
-import { createMockTimelinePlayer } from './adapters/mockTimelineAdapter';
+import { MOCK_TIMELINES, createMockTimelinePlayer } from './adapters/mockTimelineAdapter';
 import { type ZoneLinkage, deriveZoneLinkages } from './adapters/zoneLinkage';
 import CctvPanel, { type CctvTimelineMarker } from './components/CctvPanel.vue';
 import CopilotPanel from './components/CopilotPanel.vue';
@@ -16,6 +16,7 @@ import EquipmentTooltip from './components/EquipmentTooltip.vue';
 import FloorSwitcher from './components/FloorSwitcher.vue';
 import LinkageLog, { type LinkageLogEntry } from './components/LinkageLog.vue';
 import SideDock from './components/SideDock.vue';
+import { SCENARIO_LABEL } from './components/scenarioLabels';
 import SimulationToolbar from './components/SimulationToolbar.vue';
 import TwinViewport from './components/TwinViewport.vue';
 import WarRoomHud from './components/WarRoomHud.vue';
@@ -32,10 +33,11 @@ import type {
   LlmAnswer,
   LlmDiagnosis,
   SimulationScenario,
+  TimelineProfile,
   TrackingBox,
 } from './types/twin';
 
-const LOG_LIMIT = 6;
+const LOG_LIMIT = 50;
 const EQUIPMENT_SOURCE = 'equipment';
 const TIMELINE_SOURCE = 'timeline';
 const ANSWER_LIMIT = 4;
@@ -83,10 +85,12 @@ const timelineState = shallowRef<TimelineState>(timelinePlayer.getState());
 const reviewState = shallowRef<TimelineState>(reviewPlayer.getState());
 const clipEvent = shallowRef<AgentEvent | null>(null);
 const clip = shallowRef<EventClip | null>(null);
+const openedLogEntryId = ref<number | null>(null);
 const selectedCameraId = ref(initialCameraId);
 const zoneLevels = ref<Record<string, AlertLevel>>({});
 const cameraLevels = ref<Record<string, AlertLevel>>({});
 const dockTab = ref<DockTab>('equipment');
+const dockOpen = ref(false);
 const diagnoses = shallowRef<LlmDiagnosis[]>([]);
 const diagnosing = ref(false);
 const answers = shallowRef<LlmAnswer[]>([]);
@@ -128,6 +132,14 @@ const clipCameraLevel = computed(() =>
   ),
 );
 
+const alertZoneIds = computed(() => {
+  const alerting = Object.entries(zoneLevels.value).filter(([, level]) => level !== 'normal');
+  const critical = alerting.filter(([, level]) => level === 'critical');
+  const warning = alerting.filter(([, level]) => level === 'warning');
+  return [...critical, ...warning].map(([zoneId]) => zoneId);
+});
+const topAlertLevel = computed(() => highestAlertLevel(Object.values(zoneLevels.value)));
+
 const dockTabs = computed(() => [
   { id: 'equipment' as const, label: '機具即時狀態' },
   {
@@ -157,6 +169,8 @@ let recentEvents = new Map<string, AgentEvent>();
 let alarmSignature = '';
 let diagnosisRequestId = 0;
 let clipRequestId = 0;
+let timelineProfile: TimelineProfile = 'off_peak';
+let alertLockIndex = 0;
 let isUnmounted = false;
 
 const appendLog = (level: AlertLevel, text: string, eventId?: string) => {
@@ -207,7 +221,7 @@ const focusCamera = (cameraId: string) => {
 };
 
 const reviewSnapshotOf = (state: TimelineState): CctvReviewState => ({
-  actors: trackedActorsAt(state.currentSec),
+  actors: trackedActorsAt(state.currentSec, timelineProfile),
   zoneLevels: collectLevels(state.activeEvents, (event) => event.targetZoneId, (event) => event.level),
   cameraLevels: collectLevels(state.activeEvents, (event) => event.sourceCameraId, (event) => event.level),
 });
@@ -223,6 +237,7 @@ const closeClip = () => {
   clipRequestId += 1;
   clipEvent.value = null;
   clip.value = null;
+  openedLogEntryId.value = null;
   reviewPlayer.pause();
   viewport.value?.setCctvReview(null);
   syncCctvView();
@@ -230,7 +245,7 @@ const closeClip = () => {
 
 const handleTimelineState = (state: TimelineState) => {
   timelineState.value = state;
-  viewport.value?.setTrackedActors(trackedActorsAt(state.currentSec));
+  viewport.value?.setTrackedActors(trackedActorsAt(state.currentSec, timelineProfile));
   zoneBoard.replaceSource(
     TIMELINE_SOURCE,
     collectLevels(state.activeEvents, (event) => event.targetZoneId, (event) => event.level),
@@ -253,9 +268,11 @@ const handleTimelineEvent = (event: AgentEvent) => {
   void refreshDiagnoses();
 };
 
-const openClip = async (eventId: string) => {
+const openClip = async (logEntry: LinkageLogEntry) => {
+  const eventId = logEntry.eventId;
   const entry = timelinePlayer.events.find((candidate) => candidate.event.id === eventId);
-  if (!entry) return;
+  if (!eventId || !entry) return;
+  openedLogEntryId.value = logEntry.id;
   const requestId = ++clipRequestId;
   reviewPlayer.pause();
   clip.value = null;
@@ -339,7 +356,7 @@ const handleEngineReady = (readyBackend: RendererBackendKind) => {
   zoneBoard.forEach((zoneId, level) => viewport.value?.setZoneStatus(zoneId, level));
   cameraBoard.forEach((cameraId, level) => viewport.value?.setCameraStatus(cameraId, level));
   viewport.value?.selectCamera(selectedCameraId.value);
-  viewport.value?.setTrackedActors(trackedActorsAt(timelineState.value.currentSec));
+  viewport.value?.setTrackedActors(trackedActorsAt(timelineState.value.currentSec, timelineProfile));
   syncCctvView();
 };
 
@@ -358,18 +375,42 @@ const injectStatus = (status: EquipmentStatus) => {
   if (selectedEquipmentId.value) equipmentAdapter.injectStatus(selectedEquipmentId.value, status);
 };
 
+const profileOf = (mode: SimulationScenario): TimelineProfile => (mode === 'peak' ? 'stress_test' : 'off_peak');
+
+const restartTimeline = (profile: TimelineProfile) => {
+  timelineProfile = profile;
+  closeClip();
+  recentEvents = new Map();
+  timelinePlayer.loadTimeline(MOCK_TIMELINES[profile]);
+  reviewPlayer.loadTimeline(MOCK_TIMELINES[profile]);
+  reviewPlayer.pause();
+  void refreshDiagnoses();
+};
+
 const selectScenario = (mode: SimulationScenario) => {
+  if (mode === scenario.value) return;
   scenario.value = mode;
   equipmentAdapter.setScenario(mode);
+  if (profileOf(mode) === timelineProfile) return;
+  restartTimeline(profileOf(mode));
+  logEntries.value = [];
+  appendLog('normal', `已切換為「${SCENARIO_LABEL[mode]}」情境，事件時間軸重新開始`);
 };
 
 const resetSimulation = () => {
   scenario.value = 'normal';
   equipmentAdapter.resetSimulation();
-  timelinePlayer.restart();
-  closeClip();
-  recentEvents = new Map();
-  void refreshDiagnoses();
+  logEntries.value = [];
+  restartTimeline('off_peak');
+};
+
+const lockOntoAlert = () => {
+  const zoneIds = alertZoneIds.value;
+  if (zoneIds.length === 0) return;
+  alertLockIndex %= zoneIds.length;
+  const zoneId = zoneIds[alertLockIndex];
+  alertLockIndex += 1;
+  if (zoneId) viewport.value?.focusZone(zoneId);
 };
 
 const requestLinkedCamera = (cameraId: string) => {
@@ -415,7 +456,7 @@ onBeforeUnmount(() => {
       :y="equipmentHover.y"
       :snapshot="hoveredSnapshot"
     />
-    <WarRoomHud :active-floor="activeFloor" :backend="backend" />
+    <WarRoomHud :active-floor="activeFloor" :backend="backend" :scenario="scenario" />
     <SimulationToolbar
       :xray-enabled="xrayEnabled"
       :scenario="scenario"
@@ -426,10 +467,19 @@ onBeforeUnmount(() => {
     <FloorSwitcher
       :active-floor="activeFloor"
       :floor-levels="floorLevels"
+      :alert-count="alertZoneIds.length"
+      :alert-level="topAlertLevel"
+      @lock-alert="lockOntoAlert"
       @select-floor="viewport?.toggleFloor($event)"
       @select-overview="viewport?.showOverview()"
     />
-    <SideDock :tabs="dockTabs" :active-tab="dockTab" @select-tab="dockTab = $event">
+    <SideDock
+      :tabs="dockTabs"
+      :active-tab="dockTab"
+      :open="dockOpen"
+      @select-tab="dockTab = $event"
+      @toggle="dockOpen = !dockOpen"
+    >
       <EquipmentList
         v-show="dockTab === 'equipment'"
         :snapshots="snapshots"
@@ -466,7 +516,7 @@ onBeforeUnmount(() => {
         @restart="restartClip"
         @close="closeClip"
       />
-      <LinkageLog :entries="logEntries" :opened-event-id="clipEvent?.id ?? null" @replay="openClip" />
+      <LinkageLog :entries="logEntries" :opened-entry-id="openedLogEntryId" @replay="openClip" />
     </div>
     <EquipmentDrawer
       :snapshot="selectedSnapshot"

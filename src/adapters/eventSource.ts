@@ -34,4 +34,5 @@ export interface TimelinePlayer {
   seek(sec: number): void;
   replayClip(eventId: string): void;
   restart(): void;
+  loadTimeline(timeline: readonly TimelineEvent[]): void;
 }

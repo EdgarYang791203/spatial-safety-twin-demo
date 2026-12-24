@@ -42,7 +42,7 @@ const submitDraft = () => {
 </script>
 
 <template>
-  <section class="flex min-h-0 flex-col gap-3 overflow-y-auto p-3 text-xs" aria-label="AI 副駕駛">
+  <section class="flex min-h-0 flex-col gap-3 scrollbar-slim overflow-y-auto p-3 text-xs" aria-label="AI 副駕駛">
     <p class="rounded border border-amber-400/50 bg-amber-400/10 px-2 py-1 text-amber-200">
       模擬回答：以規則產生，尚未連接即時 LLM API。
     </p>

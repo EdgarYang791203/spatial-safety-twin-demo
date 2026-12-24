@@ -8,3 +8,12 @@ body,
   overflow: hidden;
   background-color: #070b12;
 }
+
+@utility scrollbar-slim {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(71 85 105 / 0.8) transparent;
+
+  &:hover {
+    scrollbar-color: rgb(100 116 139) transparent;
+  }
+}

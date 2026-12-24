@@ -59,7 +59,7 @@ const formatTime = (iso: string) => new Date(iso).toLocaleTimeString('zh-TW', { 
   >
     <aside
       v-if="snapshot"
-      class="absolute inset-y-0 right-0 z-20 flex w-[min(22rem,92vw)] flex-col gap-4 overflow-y-auto border-l border-slate-700 bg-slate-900/95 p-4 backdrop-blur"
+      class="absolute inset-y-0 right-0 z-20 flex w-[min(22rem,92vw)] flex-col gap-4 scrollbar-slim overflow-y-auto border-l border-slate-700 bg-slate-900/95 p-4 backdrop-blur"
       aria-label="機具詳情"
     >
       <header class="flex items-start justify-between gap-3">

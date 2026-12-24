@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { RendererBackendKind } from '../scene/twinEngine';
-import type { FloorId } from '../types/twin';
+import type { FloorId, SimulationScenario } from '../types/twin';
+import { SCENARIO_LABEL } from './scenarioLabels';
 
 const props = defineProps<{
   activeFloor: FloorId | null;
   backend: RendererBackendKind | null;
+  scenario: SimulationScenario;
 }>();
 
 const BACKEND_LABELS: Record<RendererBackendKind, string> = {
@@ -40,6 +42,8 @@ const viewLabel = computed(() => (props.activeFloor ? `${props.activeFloor} 樓�
     >
       <dt class="text-slate-500">目前視角</dt>
       <dd class="text-right font-medium text-teal-300">{{ viewLabel }}</dd>
+      <dt class="text-slate-500">模擬情境</dt>
+      <dd class="text-right font-medium text-amber-300">{{ SCENARIO_LABEL[scenario] }}</dd>
       <dt class="text-slate-500">渲染後端</dt>
       <dd class="text-right font-medium text-slate-200">{{ backendLabel }}</dd>
     </dl>

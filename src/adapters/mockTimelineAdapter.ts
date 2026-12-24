@@ -1,4 +1,4 @@
-import type { TimelineEvent } from '../types/twin';
+import type { TimelineEvent, TimelineProfile } from '../types/twin';
 import type { AgentEventHandler, TimelinePlayer, TimelineState } from './eventSource';
 
 const SITE_ID = 'HQ';
@@ -91,13 +91,70 @@ export const MOCK_TIMELINE: readonly TimelineEvent[] = [
   },
 ];
 
+const STRESS_TEST_EXTRA_EVENTS: readonly TimelineEvent[] = [
+  {
+    atSec: 9,
+    event: {
+      id: 'evt-1001',
+      timestamp: isoAt(9),
+      siteId: SITE_ID,
+      floorId: '1F',
+      sourceCameraId: 'CAM_1F_03',
+      targetZoneId: 'ZONE_1F_RingCorridor',
+      eventType: 'object_dropped',
+      level: 'warning',
+      confidence: 0.79,
+      summary: '1F 南側環狀走道遭棧板佔用，通行寬度不足。',
+      clipRangeSec: [5, 20],
+    },
+  },
+  {
+    atSec: 26,
+    event: {
+      id: 'evt-1002',
+      timestamp: isoAt(26),
+      siteId: SITE_ID,
+      floorId: '2F',
+      sourceCameraId: 'CAM_2F_02',
+      targetZoneId: 'ZONE_2F_CoreMain',
+      eventType: 'exit_blocked',
+      level: 'critical',
+      confidence: 0.9,
+      summary: '2F 主核心樓梯前廳堆放物料，逃生動線受阻。',
+      clipRangeSec: [20, 35],
+    },
+  },
+  {
+    atSec: 40,
+    event: {
+      id: 'evt-1003',
+      timestamp: isoAt(40),
+      siteId: SITE_ID,
+      floorId: '4F',
+      sourceCameraId: 'CAM_4F_04',
+      targetZoneId: 'ZONE_4F_ExecWest',
+      eventType: 'intrusion',
+      level: 'warning',
+      confidence: 0.74,
+      summary: '4F 西側獨立辦公室外有人員長時間徘徊。',
+      clipRangeSec: [35, 50],
+    },
+  },
+];
+
+export const MOCK_TIMELINES: Record<TimelineProfile, readonly TimelineEvent[]> = {
+  off_peak: MOCK_TIMELINE,
+  stress_test: [...MOCK_TIMELINE, ...STRESS_TEST_EXTRA_EVENTS].sort((a, b) => a.atSec - b.atSec),
+};
+
 const isActiveAt = (entry: TimelineEvent, sec: number) =>
   entry.atSec <= sec && sec < entry.event.clipRangeSec[1];
 
 export function createMockTimelinePlayer(
-  timeline: readonly TimelineEvent[] = MOCK_TIMELINE,
+  initialTimeline: readonly TimelineEvent[] = MOCK_TIMELINE,
   durationSec = TIMELINE_DURATION_SEC,
 ): TimelinePlayer {
+  let timeline = initialTimeline;
   const stateHandlers = new Set<(state: TimelineState) => void>();
   const triggerHandlers = new Set<AgentEventHandler>();
   let currentSec = 0;
@@ -176,7 +233,9 @@ export function createMockTimelinePlayer(
   };
 
   return {
-    events: timeline,
+    get events() {
+      return timeline;
+    },
     durationSec,
     getState,
     subscribe(handler) {
@@ -220,6 +279,10 @@ export function createMockTimelinePlayer(
       if (replayed) jumpTo(replayed.event.clipRangeSec[0], eventId, true);
     },
     restart() {
+      jumpTo(0, null, true);
+    },
+    loadTimeline(nextTimeline) {
+      timeline = nextTimeline;
       jumpTo(0, null, true);
     },
   };

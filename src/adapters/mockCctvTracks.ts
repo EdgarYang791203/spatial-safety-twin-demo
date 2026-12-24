@@ -1,4 +1,4 @@
-import type { AlertLevel, FloorId, TrackedActor, TrackedActorKind } from '../types/twin';
+import type { AlertLevel, FloorId, TimelineProfile, TrackedActor, TrackedActorKind } from '../types/twin';
 
 interface TrackKeyframe {
   sec: number;
@@ -21,7 +21,9 @@ const AISLE_X = -1.9;
 const STAIR_DOOR = { x: -1.35, z: 1 };
 const DROP_POINT = { x: -2.1, z: 2.4 };
 
-const TRACKS: readonly Track[] = [
+const PALLET_POINT = { x: 7, z: 8 };
+
+const BASE_TRACKS: readonly Track[] = [
   {
     id: 'track-patrol-2f',
     label: '巡檢人員',
@@ -101,6 +103,58 @@ const TRACKS: readonly Track[] = [
   },
 ];
 
+const STRESS_TEST_TRACKS: readonly Track[] = [
+  {
+    id: 'track-forklift-1f',
+    label: '搬運人員',
+    kind: 'person',
+    floorId: '1F',
+    keyframes: [
+      { sec: 5, x: 13, z: 8.2 },
+      { sec: 9, x: PALLET_POINT.x + 0.9, z: PALLET_POINT.z },
+      { sec: 14, x: 0, z: 8.2 },
+    ],
+  },
+  {
+    id: 'track-pallet-1f',
+    label: '佔用通道',
+    kind: 'pile',
+    floorId: '1F',
+    keyframes: [
+      { sec: 9, ...PALLET_POINT, level: 'warning' },
+      { sec: 20, ...PALLET_POINT },
+    ],
+  },
+  {
+    id: 'track-blockage-2f',
+    label: '堵塞物',
+    kind: 'pile',
+    floorId: '2F',
+    keyframes: [
+      { sec: 23, ...STAIR_DOOR, level: 'warning' },
+      { sec: 26, ...STAIR_DOOR, level: 'critical' },
+      { sec: 35, ...STAIR_DOOR },
+    ],
+  },
+  {
+    id: 'track-loiterer-4f',
+    label: '徘徊人員',
+    kind: 'person',
+    floorId: '4F',
+    keyframes: [
+      { sec: 35, x: -5, z: 8.3 },
+      { sec: 40, x: -11, z: 8.1, level: 'warning' },
+      { sec: 45, x: -13, z: 8.4 },
+      { sec: 50, x: -9.5, z: 8.1 },
+    ],
+  },
+];
+
+const TRACKS_BY_PROFILE: Record<TimelineProfile, readonly Track[]> = {
+  off_peak: BASE_TRACKS,
+  stress_test: [...BASE_TRACKS, ...STRESS_TEST_TRACKS],
+};
+
 const lerp = (from: number, to: number, ratio: number) => from + (to - from) * ratio;
 
 const actorAt = (track: Track, sec: number): TrackedActor | null => {
@@ -125,6 +179,6 @@ const actorAt = (track: Track, sec: number): TrackedActor | null => {
   return null;
 };
 
-export function trackedActorsAt(sec: number): TrackedActor[] {
-  return TRACKS.map((track) => actorAt(track, sec)).filter((actor): actor is TrackedActor => actor !== null);
+export function trackedActorsAt(sec: number, profile: TimelineProfile): TrackedActor[] {
+  return TRACKS_BY_PROFILE[profile].map((track) => actorAt(track, sec)).filter((actor): actor is TrackedActor => actor !== null);
 }
